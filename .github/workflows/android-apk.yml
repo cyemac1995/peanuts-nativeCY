@@ -40,6 +40,21 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Cache Android SDK, Gradle, NuGet, and kit tables
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36
+            ${{ env.ANDROID_HOME }}/build-tools/36.0.0
+            ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.nuget/packages
+            ~/.cache
+          key: peanuts-android-sdk36-ndk28-${{ hashFiles('kits/tables/*.tsv', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            peanuts-android-sdk36-ndk28-
+
       - name: Install build tools
         run: |
           sudo apt-get update
