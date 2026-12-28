@@ -1612,7 +1612,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (kind[i] == STICK) {
                 int s = stick[i];
                 boolean fl = floatId[s] >= 0;   // Floating and Hidden: drawn where the thumb came down from the touch-down on, also while its input waits
-                if (!editing && smode[s] == StickFloat.SWIPE || (!editing || trying) && smode[s] == StickFloat.HIDDEN && !fl) continue;   // Hidden: only under the thumb; Swipe: never (the editor shows both, Try a swipe's tilt)
+                int drawMode = (touchGyro && s == 1) ? StickFloat.mode(titleId == null ? stickMode(getContext(), true) : prefs().getString(ControllerSettings.gameKey("stick_r", titleId), stickMode(getContext(), true))) : smode[s];
+                if (!editing && drawMode == StickFloat.SWIPE || (!editing || trying) && drawMode == StickFloat.HIDDEN && !fl) continue;   // Hidden: only under the thumb; Swipe: never (the editor shows both, Try a swipe's tilt)
                 painter.stick(c, list.get(src[i]).id, fl ? waitX[s] : cx[i], fl ? waitY[s] : cy[i], r[i], sticks[2 * s], sticks[2 * s + 1], rgb);
             }
             else if (kind[i] == DPAD) {
