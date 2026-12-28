@@ -33,3 +33,8 @@ jobs:
           done > all_code.txt
           ls -lh all_code.txt
 
+      - name: Upload all_code.txt artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: all_code
+          path: all_code.txt
