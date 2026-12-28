@@ -882,8 +882,8 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     if (n <= 0) return 0;
     if (!six_connected(h)) { memset(out, 0, sizeof *out * (size_t)n); return 0; }
     int64_t samp = (int64_t)(guest_ns() / SIX_PERIOD_NS);
-    int pl = player_of(h >> 8 & 0xff), shakes = pl == 0;
-    int tgyro = (pl == 0) && atomic_load_explicit(&g_tgyro_active, memory_order_relaxed);
+    int pl = player_of(h >> 8 & 0xff), shakes = pl <= 0;
+    int tgyro = (pl <= 0) && atomic_load_explicit(&g_tgyro_active, memory_order_relaxed);
     union { float f; uint32_t u; } tx = {.u = 0}, ty = {.u = 0};
     if (tgyro) {
         tx.u = atomic_exchange_explicit(&g_tgyro_x, 0, memory_order_relaxed);
@@ -896,7 +896,6 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
         return n;
     }
     int yaw_axis = (dm_opmode() == 0) ? 2 : 1;
-    // Spread across all n history entries (each 5 ms = 0.005 s) and integrate cumulative angle
     float vx = tx.f / (float)n;
     float vy = ty.f / (float)n;
     float d_yaw = tx.f * (SIX_PERIOD_NS / 1e9f);
@@ -913,7 +912,6 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     }
     return n;
 }
-
 
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", "six-axis sensor handles: two for handheld / dual Joy-Cons, one otherwise",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
