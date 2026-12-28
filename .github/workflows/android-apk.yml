@@ -82,7 +82,7 @@ jobs:
         working-directory: app
         run: |
           ./gradlew --no-daemon \
-            -PnxVersion=0.1.12-dev \
+            -PnxVersion=0.2.3-dev \
             -PnxApp=peanuts \
             -PnxAppId=peanutstest \
             -PnxLabel="Peanuts Native Test" \
