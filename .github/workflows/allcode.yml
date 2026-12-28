@@ -14,27 +14,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
 
-      - name: Generate full codebase bundle (all_code.txt)
+      - name: Generate and split codebase bundle (~350 KB per part)
         run: |
-          find . -type f \
-            -not -path '*/.git/*' \
-            -not -path '*/build/*' \
-            -not -path '*/.gradle/*' \
-            -not -path './third_party/*' \
+          mkdir -p bundle
+          find \
+            app/src/main/java \
+            app/src/main/cpp \
+            app/host \
+            engine/host \
+            engine/peanuts \
+            scripts \
+            packer \
+            -type f \
             \( -name "*.c" -o -name "*.cc" -o -name "*.cpp" -o -name "*.h" -o -name "*.hpp" \
-               -o -name "*.java" -o -name "*.kt" -o -name "*.xml" -o -name "*.gradle" \
-               -o -name "*.kts" -o -name "*.yml" -o -name "*.yaml" -o -name "CMakeLists.txt" \
-               -o -name "*.sh" -o -name "*.py" \) | sort | while read f; do
+               -o -name "*.java" -o -name "*.kt" -o -name "*.py" -o -name "*.map" -o -name "CMakeLists.txt" \) \
+            | sort | while read f; do
             echo "===== FILE: $f ====="
             cat "$f"
             echo ""
-          done > all_code.txt
-          ls -lh all_code.txt
+          done > bundle/all_main_code.txt
 
-      - name: Upload all_code.txt artifact
+          split -b 350k -d --additional-suffix=.txt bundle/all_main_code.txt bundle/code_part_
+          rm -f bundle/all_main_code.txt
+          ls -lh bundle/
+
+      - name: Upload split code parts artifact
         uses: actions/upload-artifact@v4
         with:
-          name: all_code
-          path: all_code.txt
+          name: split_code_parts
+          path: bundle/code_part_*.txt
