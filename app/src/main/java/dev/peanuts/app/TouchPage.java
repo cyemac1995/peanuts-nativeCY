@@ -174,33 +174,7 @@ public final class TouchPage extends Activity {
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
-        PUi.Setting gyroSwipeRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", false);
-        PUi.Setting hideRightRow = toggle("controller", "Hide right stick", "Hides the right analog stick while using 1:1 touch-to-gyro swipe", "touch_gyro_hide_r", false);
-        PUi.Setting floatLeftRow = toggle("controller", "Floating left stick", "Left movement stick appears wherever your left thumb touches", "touch_gyro_float_l", false);
-
-        Runnable syncGyroDeps = () -> {
-            boolean on = gyroSwipeRow.toggle.isChecked();
-            hideRightRow.view.setEnabled(on);
-            hideRightRow.toggle.setEnabled(on);
-            hideRightRow.view.setAlpha(on ? 1.0f : 0.4f);
-            floatLeftRow.view.setEnabled(on);
-            floatLeftRow.toggle.setEnabled(on);
-            floatLeftRow.view.setAlpha(on ? 1.0f : 0.4f);
-            if (!on) {
-                if (hideRightRow.toggle.isChecked()) hideRightRow.toggle.setChecked(false);
-                if (floatLeftRow.toggle.isChecked()) floatLeftRow.toggle.setChecked(false);
-            }
-        };
-        gyroSwipeRow.toggle.setOnCheckedChangeListener((b, on) -> {
-            prefs().edit().putBoolean(k("touch_gyro"), on).commit();
-            syncGyroDeps.run();
-            preview.reload();
-        });
-        syncGyroDeps.run();
-
-        feel.addView(gyroSwipeRow.view);
-        feel.addView(hideRightRow.view);
-        feel.addView(floatLeftRow.view);
+        feel.addView(toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", false).view);
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
             LinearLayout reset = card(content, "This game");

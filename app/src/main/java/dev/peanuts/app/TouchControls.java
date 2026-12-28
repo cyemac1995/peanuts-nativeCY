@@ -211,8 +211,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         beside = p.getBoolean(own(p, "beside"), ControllerSettings.BESIDE);
         swipeSens = p.getFloat(own(p, "swipe"), ControllerSettings.SWIPE);
         touchGyro = p.getBoolean(own(p, "touch_gyro"), false);
-        touchGyroHideR = touchGyro && p.getBoolean(own(p, "touch_gyro_hide_r"), false);
-        touchGyroFloatL = touchGyro && p.getBoolean(own(p, "touch_gyro_float_l"), false);
         roomy = p.getBoolean("large_size", true);
         invert = ControllerSettings.invert(p.getBoolean(own(p, "invert_x"), ControllerSettings.INVERT), p.getBoolean(own(p, "invert_y"), ControllerSettings.INVERT));
         painter.skin = Skins.load(getContext(), p.getString(own(p, "skin"), ""));   // "": the default look; a skin that cannot be read draws as none
@@ -331,8 +329,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private String sticksRead = "";   // Settings' Left stick / Right stick as the last layout used them (a screen without a layout)
     private float swipeSens = ControllerSettings.SWIPE;
     private boolean touchGyro;         // 1:1 touch swipe -> SixAxis gyro (disabled by default)
-    private boolean touchGyroHideR;    // hide right stick when touchGyro is enabled (disabled by default)
-    private boolean touchGyroFloatL;   // floating left stick when touchGyro is enabled (disabled by default)
     private int invert;   // Invert right stick, the host's bits: it turns the stick over for the game, the drawn one follows the thumb
     // Swipe: where its finger was at its last event, the stick's radius, and what brings the stick back to its centre once the finger rests
     private final float[] swX = new float[2], swY = new float[2], floatR = new float[2];
@@ -524,7 +520,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         }
         if (touchGyro) {
             smode[1] = StickFloat.SWIPE;
-            if (touchGyroFloatL) smode[0] = StickFloat.FLOATING;
         }
         sticksRead = sticksNow();
         float[][] at = ControlsDoc.place(shifted(list, w >= h), w, h, d, !placed);
@@ -1359,25 +1354,41 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     if (st == StickFloat.TAP && input) tap(s, waitX[s] / w, waitY[s] / h, held);
                     return;
                 }
-                give(MotionEvent.ACTION_POINTER_DOWN, id, (waitX[s] + floatDx[s]) / w, (waitY[s] + floatDy[s]) / h, major / h);   // it moved: the stick, from its centre
                 swX[s] = waitX[s]; swY[s] = waitY[s];
-            }
-            if (smode[s] == StickFloat.SWIPE) {   // the finger's speed tilts it, not its place; full tilt at 0.8 radii (input_map.c STICK_FULL)
-                if (!up && x == swX[s] && y == swY[s]) return;   // another finger's event (a MOVE holds every finger): the stick stays as it is, or rests
-                float dx = up ? 0 : (x - swX[s]), dy = up ? 0 : (y - swY[s]);
-                long dtMs = Math.max(1L, t - swT[s]);
-                swX[s] = x; swY[s] = y; swT[s] = t;
                 if (touchGyro && s == 1) {
-                    if (!up && input && (dx != 0 || dy != 0)) {
+                    // Never send ACTION_POINTER_DOWN to the host right stick when 1:1 touch-gyro is active
+                    float dx0 = x - swX[s], dy0 = y - swY[s];
+                    long dt0 = Math.max(1L, t - swT[s]);
+                    swX[s] = x; swY[s] = y; swT[s] = t;
+                    if (input && (dx0 != 0 || dy0 != 0)) {
                         float invX = (invert & 1) != 0 ? 1f : -1f;
                         float invY = (invert & 2) != 0 ? 1f : -1f;
-                        float k = swipeSens * 0.35f / Math.max(1f, floatR[s]) * (1000f / dtMs);
-                        Native.touchGyro(dx * k * invX, dy * k * invY);
+                        float k = swipeSens * 12.0f / Math.max(1f, floatR[s]) * (1000f / dt0);
+                        Native.touchGyro(dx0 * k * invX, dy0 * k * invY);
                     }
                     if (up) { floatId[s] = -1; invalidate(); }
                     return;
                 }
-                float[] v = up ? new float[2] : StickFloat.swipe(dx, dy, dtMs, floatR[s], swipeSens);
+                give(MotionEvent.ACTION_POINTER_DOWN, id, (waitX[s] + floatDx[s]) / w, (waitY[s] + floatDy[s]) / h, major / h);   // it moved: the stick, from its centre
+            }
+            if (touchGyro && s == 1) {
+                if (!up && x == swX[s] && y == swY[s]) return;
+                float dx = up ? 0 : (x - swX[s]), dy = up ? 0 : (y - swY[s]);
+                long dtMs = Math.max(1L, t - swT[s]);
+                swX[s] = x; swY[s] = y; swT[s] = t;
+                if (!up && input && (dx != 0 || dy != 0)) {
+                    float invX = (invert & 1) != 0 ? 1f : -1f;
+                    float invY = (invert & 2) != 0 ? 1f : -1f;
+                    float k = swipeSens * 12.0f / Math.max(1f, floatR[s]) * (1000f / dtMs);
+                    Native.touchGyro(dx * k * invX, dy * k * invY);
+                }
+                if (up) { floatId[s] = -1; invalidate(); }
+                return;
+            }
+            if (smode[s] == StickFloat.SWIPE) {   // the finger's speed tilts it, not its place; full tilt at 0.8 radii (input_map.c STICK_FULL)
+                if (!up && x == swX[s] && y == swY[s]) return;   // another finger's event (a MOVE holds every finger): the stick stays as it is, or rests
+                float[] v = up ? new float[2] : StickFloat.swipe(x - swX[s], y - swY[s], t - swT[s], floatR[s], swipeSens);
+                swX[s] = x; swY[s] = y; swT[s] = t;
                 x = waitX[s] + floatDx[s] + v[0] * 0.8f * floatR[s]; y = waitY[s] + floatDy[s] - v[1] * 0.8f * floatR[s];
                 removeCallbacks(rest[s]);
                 if (!up) postDelayed(rest[s], StickFloat.SWIPE_REST_MS);
@@ -1600,8 +1611,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (kind[i] == STICK) {
                 int s = stick[i];
                 boolean fl = floatId[s] >= 0;   // Floating and Hidden: drawn where the thumb came down from the touch-down on, also while its input waits
-                boolean hideSwipe = smode[s] == StickFloat.SWIPE && (!touchGyro || touchGyroHideR);
-                if (!editing && hideSwipe || (!editing || trying) && smode[s] == StickFloat.HIDDEN && !fl) continue;   // Hidden: only under the thumb; Swipe: hidden unless 1:1 touch-gyro leaves it visible
+                if (!editing && smode[s] == StickFloat.SWIPE || (!editing || trying) && smode[s] == StickFloat.HIDDEN && !fl) continue;   // Hidden: only under the thumb; Swipe: never (the editor shows both, Try a swipe's tilt)
                 painter.stick(c, list.get(src[i]).id, fl ? waitX[s] : cx[i], fl ? waitY[s] : cy[i], r[i], sticks[2 * s], sticks[2 * s + 1], rgb);
             }
             else if (kind[i] == DPAD) {
