@@ -859,11 +859,15 @@ static void six_sample(SixAxisState *s, int64_t samp, int shakes) {
 static int six_connected(uint32_t h) { return (h & 0xff) < 32 && (style_of(h >> 8 & 0xff) >> (h & 0xff) & 1); }
 static _Atomic int g_tgyro_active;
 static _Atomic uint32_t g_tgyro_x, g_tgyro_y;
+static float g_tgyro_yaw, g_tgyro_pitch;
 void dm_touch_gyro_set_active(int on) {
-    atomic_store_explicit(&g_tgyro_active, on ? 1 : 0, memory_order_relaxed);
+    int prev = atomic_exchange_explicit(&g_tgyro_active, on ? 1 : 0, memory_order_relaxed);
+    if (prev != (on ? 1 : 0)) LOG("hid: 1:1 touch-swipe gyro %s", on ? "ON (physical gyro muted)" : "OFF");
     if (!on) {
         atomic_store_explicit(&g_tgyro_x, 0, memory_order_relaxed);
         atomic_store_explicit(&g_tgyro_y, 0, memory_order_relaxed);
+        g_tgyro_yaw = 0.0f;
+        g_tgyro_pitch = 0.0f;
     }
 }
 void dm_touch_gyro_add(float vx, float vy) {
@@ -891,16 +895,25 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
         for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
         return n;
     }
-    int yaw_axis = (dm_opmode() == 0) ? 2 : 1; // Handheld mode stands upright (Z = yaw); Console/Pro Controller lies flat (Y = yaw)
+    int yaw_axis = (dm_opmode() == 0) ? 2 : 1;
+    // Spread across all n history entries (each 5 ms = 0.005 s) and integrate cumulative angle
+    float vx = tx.f / (float)n;
+    float vy = ty.f / (float)n;
+    float d_yaw = tx.f * (SIX_PERIOD_NS / 1e9f);
+    float d_pitch = ty.f * (SIX_PERIOD_NS / 1e9f);
+    g_tgyro_yaw += d_yaw;
+    g_tgyro_pitch += d_pitch;
     for (int i = 0; i < n; i++) {
         six_sample(&out[i], samp - i, shakes);
-        if (i == 0 && (tx.f != 0.0f || ty.f != 0.0f)) {
-            out[0].gyro[yaw_axis] += tx.f;
-            out[0].gyro[0] += ty.f;
-        }
+        out[i].gyro[yaw_axis] += vx;
+        out[i].gyro[0] += vy;
+        float frac = (float)(n - i) / (float)n;
+        out[i].angle[yaw_axis] += g_tgyro_yaw - d_yaw * (1.0f - frac);
+        out[i].angle[0] += g_tgyro_pitch - d_pitch * (1.0f - frac);
     }
     return n;
 }
+
 
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", "six-axis sensor handles: two for handheld / dual Joy-Cons, one otherwise",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
