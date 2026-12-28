@@ -72,15 +72,41 @@ jobs:
             -PnxPackStage="$RUNNER_TEMP/peanuts-android/stage" \
             apk
 
-      - name: Find APK and calculate checksum
+      - name: Find APK, sign with GitHub Secret keystore, and calculate checksum
         id: apk
         shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           APK="$(find android/app/out -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           if [ -z "$APK" ]; then
             echo "::error::APK not found in android/app/out"
             exit 1
           fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort | tail -n 1)"
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -n 1)"
+            ALIGNED_APK="${APK%.apk}-aligned.apk"
+            "$ZIPALIGN" -f -p 4 "$APK" "$ALIGNED_APK"
+            mv "$ALIGNED_APK" "$APK"
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE_FILE" \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
+              "$APK"
+            rm -f "$KEYSTORE_FILE"
+            echo "Signed APK with GitHub Secret keystore"
+          else
+            echo "Keystore secrets not configured; keeping Gradle default signature"
+          fi
+
           echo "path=$APK" >> "$GITHUB_OUTPUT"
           sha256sum "$APK"
 
