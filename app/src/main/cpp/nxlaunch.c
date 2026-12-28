@@ -4,6 +4,7 @@
 #define _GNU_SOURCE   // cpu_set_t and sched_setaffinity (thread placement)
 #include <android/log.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <sched.h>
 #include <android/native_window_jni.h>
 #include <errno.h>
@@ -830,16 +831,16 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_skipStatus(JNIEnv *env, jc
 #pragma weak nxhost_warm_status
 int nxhost_warm_status(void);   // vka_exec.c
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_warmStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_warm_status ? nxhost_warm_status() : -1; }
-#pragma weak dm_touch_gyro_add
-void dm_touch_gyro_add(float vx, float vy);
-#pragma weak dm_touch_gyro_set_active
-void dm_touch_gyro_set_active(int on);
+static void (*p_dm_touch_gyro_add)(float, float);
+static void (*p_dm_touch_gyro_set_active)(int);
 
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchGyro(JNIEnv *e, jclass c, jfloat vx, jfloat vy) {
     (void)e; (void)c;
-    if (dm_touch_gyro_add) dm_touch_gyro_add(vx, vy);
+    if (!p_dm_touch_gyro_add) p_dm_touch_gyro_add = (void (*)(float, float))dlsym(RTLD_DEFAULT, "dm_touch_gyro_add");
+    if (p_dm_touch_gyro_add) p_dm_touch_gyro_add(vx, vy);
 }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchGyroActive(JNIEnv *e, jclass c, jboolean on) {
     (void)e; (void)c;
-    if (dm_touch_gyro_set_active) dm_touch_gyro_set_active(on ? 1 : 0);
+    if (!p_dm_touch_gyro_set_active) p_dm_touch_gyro_set_active = (void (*)(int))dlsym(RTLD_DEFAULT, "dm_touch_gyro_set_active");
+    if (p_dm_touch_gyro_set_active) p_dm_touch_gyro_set_active(on ? 1 : 0);
 }
