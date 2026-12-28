@@ -174,7 +174,14 @@ public final class TouchPage extends Activity {
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
-        feel.addView(toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", false).view);
+        java.io.File tgyroFlag = new java.io.File(getFilesDir(), "touch_gyro.on");
+        PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", tgyroFlag.exists());
+        tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
+            prefs().edit().putBoolean(k("touch_gyro"), on).commit();
+            try { if (on) tgyroFlag.createNewFile(); else tgyroFlag.delete(); } catch (java.io.IOException ignored) {}
+            preview.reload();
+        });
+        feel.addView(tgyroRow.view);
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
             LinearLayout reset = card(content, "This game");
