@@ -833,14 +833,21 @@ int nxhost_warm_status(void);   // vka_exec.c
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_warmStatus(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_warm_status ? nxhost_warm_status() : -1; }
 static void (*p_dm_touch_gyro_add)(float, float);
 static void (*p_dm_touch_gyro_set_active)(int);
+static void resolve_touch_gyro(void) {
+    if (p_dm_touch_gyro_add && p_dm_touch_gyro_set_active) return;
+    void *h = dlopen("libnxhost.so", RTLD_NOLOAD | RTLD_LAZY);
+    if (!h) h = RTLD_DEFAULT;
+    if (!p_dm_touch_gyro_add) p_dm_touch_gyro_add = (void (*)(float, float))dlsym(h, "dm_touch_gyro_add");
+    if (!p_dm_touch_gyro_set_active) p_dm_touch_gyro_set_active = (void (*)(int))dlsym(h, "dm_touch_gyro_set_active");
+}
 
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchGyro(JNIEnv *e, jclass c, jfloat vx, jfloat vy) {
     (void)e; (void)c;
-    if (!p_dm_touch_gyro_add) p_dm_touch_gyro_add = (void (*)(float, float))dlsym(RTLD_DEFAULT, "dm_touch_gyro_add");
+    resolve_touch_gyro();
     if (p_dm_touch_gyro_add) p_dm_touch_gyro_add(vx, vy);
 }
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchGyroActive(JNIEnv *e, jclass c, jboolean on) {
     (void)e; (void)c;
-    if (!p_dm_touch_gyro_set_active) p_dm_touch_gyro_set_active = (void (*)(int))dlsym(RTLD_DEFAULT, "dm_touch_gyro_set_active");
+    resolve_touch_gyro();
     if (p_dm_touch_gyro_set_active) p_dm_touch_gyro_set_active(on ? 1 : 0);
 }
