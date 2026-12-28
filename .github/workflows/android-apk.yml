@@ -90,14 +90,11 @@ jobs:
             -PnxPackStage="$RUNNER_TEMP/peanuts-android/stage" \
             apk
 
-      - name: Find APK, sign with GitHub Secret keystore, and calculate checksum
+      - name: Find APK, sign with fixed debug keystore, and calculate checksum
         id: apk
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_B64: ${{ secrets.DM_DEBUG_KEYSTORE_B64 }}
         run: |
           APK="$(find app/out -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           if [ -z "$APK" ]; then
@@ -105,28 +102,44 @@ jobs:
             exit 1
           fi
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
-            ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort | tail -n 1)"
-            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -n 1)"
-            ALIGNED_APK="${APK%.apk}-aligned.apk"
-            "$ZIPALIGN" -f -p 4 "$APK" "$ALIGNED_APK"
-            mv "$ALIGNED_APK" "$APK"
-            "$APKSIGNER" sign \
-              --ks "$KEYSTORE_FILE" \
-              --ks-pass "pass:$KEYSTORE_PASSWORD" \
-              --ks-key-alias "$KEY_ALIAS" \
-              --key-pass "pass:${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
-              "$APK"
-            rm -f "$KEYSTORE_FILE"
-            echo "Signed APK with GitHub Secret keystore"
+          KEYSTORE_FILE="$RUNNER_TEMP/debug.keystore"
+          if [ -n "$KEY_B64" ]; then
+            printf '%s' "$KEY_B64" | base64 -d > "$KEYSTORE_FILE"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            echo "Restored existing DM_DEBUG_KEYSTORE_B64"
           else
-            echo "Keystore secrets not configured; keeping Gradle default signature"
+            keytool -genkeypair -v -keystore "$KEYSTORE_FILE" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            base64 -w 0 "$KEYSTORE_FILE" > "$RUNNER_TEMP/keystore-b64.txt"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+            echo "Generated new permanent keystore (download debug-keystore-b64 artifact)"
           fi
+
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -n 1)"
+          ALIGNED_APK="${APK%.apk}-aligned.apk"
+          "$ZIPALIGN" -f -p 4 "$APK" "$ALIGNED_APK"
+          mv "$ALIGNED_APK" "$APK"
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_FILE" \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            "$APK"
+          rm -f "$KEYSTORE_FILE"
 
           echo "path=$APK" >> "$GITHUB_OUTPUT"
           sha256sum "$APK"
+
+      - name: Upload generated keystore Base64 (one-time)
+        if: steps.apk.outputs.created == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug-keystore-b64
+          path: ${{ runner.temp }}/keystore-b64.txt
+          retention-days: 14
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
