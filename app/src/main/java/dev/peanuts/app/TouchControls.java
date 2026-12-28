@@ -249,7 +249,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         if (layoutChanged) prof = null;   // as reload(): the layout read again
         boolean sticksChanged = !sticksNow().equals(sticksRead);   // Left / Right stick on the page (every game's on a default screen, or the game's own)
         if (layoutChanged || sticksChanged || touchGyro != touchGyroBefore || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
-        if (input) Native.touchInvert(invert);
+        if (input) {
+            Native.touchInvert(invert);
+            Native.touchGyroActive(touchGyro && active() && !editing);
+        }
         scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
     }
