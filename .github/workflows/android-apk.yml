@@ -58,10 +58,10 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Build native on-device stage
-        run: zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/peanuts-android"
+        run: zsh scripts/ondevice-stage.sh "$RUNNER_TEMP/peanuts-android"
 
       - name: Build APK
-        working-directory: android/app
+        working-directory: app
         run: |
           ./gradlew --no-daemon \
             -PnxVersion=0.1.12-dev \
@@ -81,9 +81,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          APK="$(find android/app/out -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          APK="$(find app/out -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           if [ -z "$APK" ]; then
-            echo "::error::APK not found in android/app/out"
+            echo "::error::APK not found in app/out"
             exit 1
           fi
 
