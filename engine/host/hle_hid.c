@@ -891,9 +891,13 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
         for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
         return n;
     }
+    int yaw_axis = (dm_opmode() == 0) ? 2 : 1; // Handheld mode stands upright (Z = yaw); Console/Pro Controller lies flat (Y = yaw)
     for (int i = 0; i < n; i++) {
         six_sample(&out[i], samp - i, shakes);
-        if (i == 0 && (tx.f != 0.0f || ty.f != 0.0f)) { out[0].gyro[1] += tx.f; out[0].gyro[0] += ty.f; }
+        if (i == 0 && (tx.f != 0.0f || ty.f != 0.0f)) {
+            out[0].gyro[yaw_axis] += tx.f;
+            out[0].gyro[0] += ty.f;
+        }
     }
     return n;
 }
