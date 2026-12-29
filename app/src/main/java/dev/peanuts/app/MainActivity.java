@@ -632,15 +632,25 @@ public final class MainActivity extends Activity {
         dev.peanuts.ui.SettingsPage.glancesNow();   // a phone's cards say what they are set to again (a controller paired in Android's settings meanwhile)
     }
 
-    /** Pin the launcher window to the active display mode's refresh rate so HyperOS LTPO stops flickering 60Hz <-> 120Hz on touch */
+    /** Pin the launcher window to the 60Hz display mode when running at 60Hz so HyperOS LTPO stops flickering 60Hz <-> 120Hz on touch */
     private void lockLauncherRefresh() {
         android.view.Display d = getDisplay();
         if (d == null) return;
         android.view.Display.Mode cur = d.getMode();
         if (cur == null) return;
+        int targetModeId = cur.getModeId();
+        if (cur.getRefreshRate() < 75f) {
+            for (android.view.Display.Mode m : d.getSupportedModes()) {
+                if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                        && Math.abs(m.getRefreshRate() - 60f) < 5f) {
+                    targetModeId = m.getModeId();
+                    break;
+                }
+            }
+        }
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-        if (lp.preferredDisplayModeId != cur.getModeId()) {
-            lp.preferredDisplayModeId = cur.getModeId();
+        if (lp.preferredDisplayModeId != targetModeId) {
+            lp.preferredDisplayModeId = targetModeId;
             getWindow().setAttributes(lp);
         }
     }
