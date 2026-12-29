@@ -1476,13 +1476,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                         float gx = e.getX(i), gy = e.getY(i);
                         long gt = e.getEventTime();
                         float dx = gx - gyroLastX, dy = gy - gyroLastY;
-                        long dtMs = Math.max(1L, gt - gyroLastT);
                         gyroLastX = gx; gyroLastY = gy; gyroLastT = gt;
                         if (host && (dx != 0 || dy != 0)) {
                             float invX = (invert & 1) != 0 ? 1f : -1f;
                             float invY = (invert & 2) != 0 ? 1f : -1f;
-                            float k = swipeSens * 0.08f * (1000f / dtMs);
-                            Native.touchGyro(dx * k * invX, dy * k * invY);
+                            // Angle delta in revolutions: dragging across 1 full screen height = 0.5 rev (180 deg) before Motion Sensitivity
+                            float scaleRev = 0.5f / Math.max(1f, (float) getHeight());
+                            Native.touchGyro(dx * scaleRev * invX, dy * scaleRev * invY);
                         }
                         continue;
                     }
