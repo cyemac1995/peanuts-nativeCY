@@ -300,4 +300,20 @@ final class ControlsPainter {
         c.drawRoundRect(rect, r * 0.28f, r * 0.28f, bar);
         if (!on) c.drawLine(x - r * 0.6f, y + r * 0.6f, x + r * 0.6f, y - r * 0.6f, bar);
     }
+
+    /** Floating auto-run badge above the left stick: lit while locked or hovered */
+    void autoRunBadge(Canvas c, float x, float y, float r, boolean locked, boolean hovered) {
+        float bw = r * 1.35f, bh = r * 0.52f;
+        rect.set(x - bw * 0.5f, y - bh * 0.5f, x + bw * 0.5f, y + bh * 0.5f);
+        fill.setShader(null);
+        fill.setShadowLayer(2f * dp, 0, dp, argb(0.45f, 0));
+        fill.setColor(locked || hovered ? argb(0.92f * clear(), 0xFFD23C) : argb(0.72f * clear(), Colors.DARK));
+        edge.setColor(argb(0.55f * clear(), 0xFFFFFF));
+        c.drawRoundRect(rect, bh * 0.5f, bh * 0.5f, fill);
+        c.drawRoundRect(rect, bh * 0.5f, bh * 0.5f, edge);
+        ink.clearShadowLayer();
+        ink.setColor(locked || hovered ? argb(0.95f * clear(), DARK_INK) : argb(0.95f * clear(), 0xFFFFFF));
+        ink.setTextSize(bh * 0.52f);
+        c.drawText(locked ? "RUN LOCKED" : "AUTO RUN", x, y - (ink.descent() + ink.ascent()) / 2f, ink);
+    }
 }
