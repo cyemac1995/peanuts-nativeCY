@@ -177,10 +177,46 @@ public final class TouchPage extends Activity {
         View rightStickView = stickRow(true);
         feel.addView(stickRow(false));
         feel.addView(rightStickView);
+        PUi.Setting autoRunRow = toggle("controller", "Floating auto-run button", "Shows a floating sprint lock badge above the left stick when pushing forward", "left_autorun", false);
+        PUi.Setting autoRunLockRow = toggle("controller", "Lock auto-run on slide", "Sliding onto the floating auto-run badge locks forward sprint until tapped", "left_autorun_lock", true);
+        Runnable syncAutoRunUi = () -> {
+            boolean arOn = autoRunRow.toggle.isChecked();
+            autoRunLockRow.view.setEnabled(arOn);
+            autoRunLockRow.view.setClickable(arOn);
+            autoRunLockRow.toggle.setEnabled(arOn);
+            autoRunLockRow.view.setAlpha(arOn ? 1.0f : 0.4f);
+        };
+        autoRunRow.toggle.setOnCheckedChangeListener((b, on) -> {
+            prefs().edit().putBoolean(k("left_autorun"), on).commit();
+            syncAutoRunUi.run();
+            preview.reload();
+        });
+        syncAutoRunUi.run();
+        feel.addView(autoRunRow.view);
+        feel.addView(autoRunLockRow.view);
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
         PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", tgyroFlag.exists());
+        PUi.Setting gyroBtnsRow = row("buttons", "Swipe-to-aim buttons", TouchControls.gyroButtonsLabel(prefs().getString(r("touch_gyro_btns"), TouchControls.DEFAULT_GYRO_BTNS)), null).chevron(this);
+        gyroBtnsRow.view.setOnClickListener(v -> {
+            String[] ids = TouchControls.GYRO_BTN_IDS;
+            String[] names = TouchControls.GYRO_BTN_NAMES;
+            java.util.Set<String> cur = TouchControls.parseGyroButtons(prefs().getString(r("touch_gyro_btns"), TouchControls.DEFAULT_GYRO_BTNS));
+            boolean[] checked = new boolean[ids.length];
+            for (int i = 0; i < ids.length; i++) checked[i] = cur.contains(ids[i]);
+            new dev.peanuts.ui.Sheet(this).setTitle("Swipe-to-aim buttons")
+                    .setMultiChoiceItems(names, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                    .setPositiveButton("OK", (d, w) -> {
+                        List<String> picked = new ArrayList<>();
+                        for (int i = 0; i < ids.length; i++) if (checked[i]) picked.add(ids[i]);
+                        String joined = String.join(",", picked);
+                        prefs().edit().putString(k("touch_gyro_btns"), joined).commit();
+                        gyroBtnsRow.value(TouchControls.gyroButtonsLabel(joined));
+                        preview.reload();
+                    })
+                    .setNegativeButton("Cancel", null).show();
+        });
         Runnable syncRightStickState = () -> {
             boolean on = tgyroRow.toggle.isChecked();
             if (on) {
@@ -195,6 +231,9 @@ public final class TouchPage extends Activity {
             rightStickView.setEnabled(!on);
             rightStickView.setClickable(!on);
             rightStickView.setAlpha(on ? 0.4f : 1.0f);
+            gyroBtnsRow.view.setEnabled(on);
+            gyroBtnsRow.view.setClickable(on);
+            gyroBtnsRow.view.setAlpha(on ? 1.0f : 0.4f);
         };
         tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
             prefs().edit().putBoolean(k("touch_gyro"), on).commit();
@@ -204,6 +243,7 @@ public final class TouchPage extends Activity {
         });
         syncRightStickState.run();
         feel.addView(tgyroRow.view);
+        feel.addView(gyroBtnsRow.view);
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
             LinearLayout reset = card(content, "This game");
