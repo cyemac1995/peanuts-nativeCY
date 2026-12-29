@@ -245,6 +245,22 @@ public final class TouchPage extends Activity {
         feel.addView(tgyroRow.view);
         feel.addView(gyroBtnsRow.view);
 
+        PUi.Setting autoAdsRow = toggle("controller", "Auto-ADS on ZR", "Pressing ZR automatically aims down sights (ZL) before firing; fires instantly if ZL is already held", "auto_ads_zr", false);
+        View autoAdsDelayView = slider("motion", "Auto-ADS fire delay (ms)", "auto_ads_ms", 220, 50, 500);
+        Runnable syncAutoAdsUi = () -> {
+            boolean adsOn = autoAdsRow.toggle.isChecked();
+            autoAdsDelayView.setEnabled(adsOn);
+            autoAdsDelayView.setAlpha(adsOn ? 1.0f : 0.4f);
+        };
+        autoAdsRow.toggle.setOnCheckedChangeListener((b, on) -> {
+            prefs().edit().putBoolean(k("auto_ads_zr"), on).commit();
+            syncAutoAdsUi.run();
+            preview.reload();
+        });
+        syncAutoAdsUi.run();
+        feel.addView(autoAdsRow.view);
+        feel.addView(autoAdsDelayView);
+
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
             LinearLayout reset = card(content, "This game");
             reset.addView(row("undo", "Use the settings for all games", "Removes what is set here for this game; its own layout stays", v -> PUi.confirmDanger(this, "Use the settings for all games?",
