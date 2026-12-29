@@ -1654,11 +1654,17 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                         autoRunR = lr;
                         float dyUp = ly - e.getY(i);
                         boolean inTopArrows = dyUp >= lr * 1.10f && Math.abs(e.getX(i) - lx) <= lr * 0.65f;
-                        if (inTopArrows && leftAutoRunLock && !autoRunLocked) {
-                            lockAutoRun(lx, ly, lr);
+                        if (inTopArrows) {
+                            if (leftAutoRunLock) {
+                                if (!autoRunLocked) lockAutoRun(lx, ly, lr);
+                            } else if (!autoRunHovered && input && (timedBits & (1L << 4)) != 0) {
+                                Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 30, TIMED_X - 2 * 4, 0.5f, 0);
+                                postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 30, TIMED_X - 2 * 4, 0.5f, 0); }, 120);
+                                if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            }
                         }
-                        autoRunHovered = autoRunLocked;
-                        autoRunShown = autoRunLocked;
+                        autoRunHovered = inTopArrows || autoRunLocked;
+                        autoRunShown = autoRunHovered;
                         invalidate();
                     }
                     if (pid != toggleId && !dropped.contains(pid) && !ownPtr.containsKey(pid)) send(act, pid, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
@@ -1813,9 +1819,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
             else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
         }
-        if (leftAutoRun && autoRunLocked && !editing) {
+        if (leftAutoRun && (autoRunShown || autoRunLocked) && !editing) {
             painter.opacity = opacity;
-            painter.autoRunBadge(c, autoRunX, autoRunY, autoRunR, true, true);
+            painter.autoRunBadge(c, autoRunX, autoRunY, autoRunR, autoRunLocked, autoRunHovered);
         }
     }
 
