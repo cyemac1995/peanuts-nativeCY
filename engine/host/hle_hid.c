@@ -916,7 +916,7 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     if (fabsf(g_tgyro_rem_x) < 1e-6f) { step_x = g_tgyro_rem_x; g_tgyro_rem_x = 0.0f; } else g_tgyro_rem_x -= step_x;
     if (fabsf(g_tgyro_rem_y) < 1e-6f) { step_y = g_tgyro_rem_y; g_tgyro_rem_y = 0.0f; } else g_tgyro_rem_y -= step_y;
 
-    int yaw_axis = (dm_opmode() == 0) ? 2 : 1;
+    int yaw_axis = 2;
     float window_s = (float)n * (SIX_PERIOD_NS / 1e9f);
     float vx = step_x / window_s;
     float vy = step_y / window_s;
