@@ -860,7 +860,7 @@ static int six_connected(uint32_t h) { return (h & 0xff) < 32 && (style_of(h >> 
 static _Atomic int g_tgyro_active;
 static _Atomic uint32_t g_tgyro_x, g_tgyro_y;
 static float g_tgyro_yaw, g_tgyro_pitch;
-void dm_touch_gyro_set_active(int on) {
+__attribute__((visibility("default"))) void dm_touch_gyro_set_active(int on) {
     int prev = atomic_exchange_explicit(&g_tgyro_active, on ? 1 : 0, memory_order_relaxed);
     if (prev != (on ? 1 : 0)) LOG("hid: 1:1 touch-swipe gyro %s", on ? "ON (physical gyro muted)" : "OFF");
     if (!on) {
@@ -870,7 +870,7 @@ void dm_touch_gyro_set_active(int on) {
         g_tgyro_pitch = 0.0f;
     }
 }
-void dm_touch_gyro_add(float vx, float vy) {
+__attribute__((visibility("default"))) void dm_touch_gyro_add(float vx, float vy) {
     union { float f; uint32_t u; } ox, oy, nx, ny;
     ox.u = atomic_load_explicit(&g_tgyro_x, memory_order_relaxed);
     do { nx.f = ox.f + vx; } while (!atomic_compare_exchange_weak_explicit(&g_tgyro_x, &ox.u, nx.u, memory_order_relaxed, memory_order_relaxed));
