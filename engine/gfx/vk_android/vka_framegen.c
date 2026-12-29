@@ -362,7 +362,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     static int resize_cooldown;
     if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {
         teardown();
-        resize_cooldown = 4;   // let the new Docked/Handheld NVN swapchain settle before rebuilding ZeroFG
+        resize_cooldown = 45;   // let Unreal finish tearing down old 1080p/720p passes (~1.5s) before rebuilding ZeroFG
         vka_tex_drop(im);
         return 0;
     }
