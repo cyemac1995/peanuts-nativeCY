@@ -212,6 +212,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         swipeSens = p.getFloat(own(p, "swipe"), ControllerSettings.SWIPE);
         boolean prevTgyro = touchGyro;
         touchGyro = new java.io.File(getContext().getFilesDir(), "touch_gyro.on").exists();
+        gyroButtons = parseGyroButtons(p.getString(own(p, "touch_gyro_btns"), DEFAULT_GYRO_BTNS));
+        leftAutoRun = p.getBoolean(own(p, "left_autorun"), false);
+        leftAutoRunLock = p.getBoolean(own(p, "left_autorun_lock"), true);
+        if (!leftAutoRun) clearAutoRun();
         if (touchGyro != prevTgyro) note("1:1 touch-gyro state: " + (touchGyro ? "ON" : "OFF") + " (input=" + input + ")");
         roomy = p.getBoolean("large_size", true);
         invert = ControllerSettings.invert(p.getBoolean(own(p, "invert_x"), ControllerSettings.INVERT), p.getBoolean(own(p, "invert_y"), ControllerSettings.INVERT));
@@ -252,7 +256,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         boolean sticksChanged = !sticksNow().equals(sticksRead);   // Left / Right stick on the page (every game's on a default screen, or the game's own)
         if (layoutChanged || sticksChanged || touchGyro != touchGyroBefore || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         if (input) Native.touchInvert(invert);
-        if (host) Native.touchGyroActive(touchGyro && active() && !editing);
+        if (host) Native.touchGyroActive(touchGyro && active());
         scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
     }
@@ -331,11 +335,37 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     }
     private final int[] smode = new int[2];   // each stick's mode on this screen (StickFloat.FIXED ...), from its layout
     private String sticksRead = "";   // Settings' Left stick / Right stick as the last layout used them (a screen without a layout)
+    static final String DEFAULT_GYRO_BTNS = "zr,zl";
+    static final String[] GYRO_BTN_IDS = {"zr", "zl", "r", "l", "a", "b", "x", "y", "r3", "l3", "plus", "minus"};
+    static final String[] GYRO_BTN_NAMES = {"ZR", "ZL", "R", "L", "A", "B", "X", "Y", "R3", "L3", "+", "−"};
+    static java.util.Set<String> parseGyroButtons(String raw) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        for (String s : raw.split(",")) { String t = s.trim().toLowerCase(java.util.Locale.ROOT); if (!t.isEmpty()) out.add(t); }
+        return out;
+    }
+    static String gyroButtonsLabel(String raw) {
+        java.util.Set<String> set = parseGyroButtons(raw);
+        if (set.isEmpty()) return "None (open screen only)";
+        List<String> labels = new ArrayList<>();
+        for (int i = 0; i < GYRO_BTN_IDS.length; i++) if (set.contains(GYRO_BTN_IDS[i])) labels.add(GYRO_BTN_NAMES[i]);
+        return labels.isEmpty() ? "None" : String.join(", ", labels);
+    }
+
     private float swipeSens = ControllerSettings.SWIPE;
     private boolean touchGyro;         // 1:1 touch swipe -> SixAxis gyro (disabled by default)
+    private java.util.Set<String> gyroButtons = parseGyroButtons(DEFAULT_GYRO_BTNS);
     private int gyroPtrId = -1;
     private float gyroLastX, gyroLastY;
     private long gyroLastT;
+    // Button-drag 1:1 gyro aim (tracks drags while holding user-selected buttons such as ZR / ZL)
+    private int btnGyroPtrId = -1;
+    private float btnGyroLastX, btnGyroLastY;
+    // Left stick floating auto-run button & lock
+    private boolean leftAutoRun, leftAutoRunLock = true;
+    private boolean autoRunShown, autoRunHovered, autoRunLocked;
+    private float autoRunX, autoRunY, autoRunR;
+    private static final int AUTORUN_ID = 39;
     private int invert;   // Invert right stick, the host's bits: it turns the stick over for the game, the drawn one follows the thumb
     // Swipe: where its finger was at its last event, the stick's radius, and what brings the stick back to its centre once the finger rests
     private final float[] swX = new float[2], swY = new float[2], floatR = new float[2];
@@ -368,7 +398,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private void apply() {
         stopTimed();
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
-        if (host) Native.touchGyroActive(touchGyro && active() && !editing);
+        if (host) Native.touchGyroActive(touchGyro && active());
         scheduleHide();
         Arrays.fill(pressed, 0); Arrays.fill(prev, 0); Arrays.fill(sticks, 0);
         if (!active() || editing && !trying) Arrays.fill(floatId, -1);   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
@@ -402,9 +432,53 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         sendTimed(0);
     }
 
+    private void clearAutoRun() {
+        if (autoRunLocked && input) Native.touch2(MotionEvent.ACTION_POINTER_UP, AUTORUN_ID, 0, 0, 0);
+        autoRunLocked = false;
+        autoRunShown = false;
+        autoRunHovered = false;
+    }
+
+    private void lockAutoRun(float stickCx, float stickCy, float stickR) {
+        if (!leftAutoRun || !leftAutoRunLock) return;
+        if (autoRunLocked && input) Native.touch2(MotionEvent.ACTION_POINTER_UP, AUTORUN_ID, 0, 0, 0);
+        autoRunLocked = true;
+        autoRunShown = true;
+        autoRunHovered = false;
+        int w = getWidth(), h = getHeight();
+        if (input && w > 0 && h > 0) {
+            float sx = (smode != StickFloat.FIXED ? stickCx - PARK * w : stickCx) / w;
+            float sy0 = stickCy / h;
+            float sy1 = Math.max(0f, (stickCy - stickR * 0.95f) / h);
+            Native.touch2(MotionEvent.ACTION_POINTER_DOWN, AUTORUN_ID, sx, sy0, 0);
+            Native.touch2(MotionEvent.ACTION_MOVE, AUTORUN_ID, sx, sy1, 0);
+            // Pulse L3 sprint button once on lock
+            Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 38, TIMED_X - 2 * 4, 0.5f, 0);
+            postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 38, TIMED_X - 2 * 4, 0.5f, 0); }, 60);
+        }
+        if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        invalidate();
+    }
+
+    private int gyroButtonAt(float x, float y) {
+        if (!touchGyro || gyroButtons.isEmpty()) return -1;
+        int best = -1;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            if (kind[i] != BUTTON) continue;
+            ControlsDoc.Control ct = list.get(src[i]);
+            String cid = ct.id == null ? "" : ct.id.toLowerCase(java.util.Locale.ROOT);
+            if (!gyroButtons.contains(cid)) continue;
+            float d = (float) Math.hypot(x - cx[i], y - cy[i]);
+            if (d <= r[i] * 1.15f && d < bestD) { best = i; bestD = d; }
+        }
+        return best;
+    }
+
     /** The game menu or a dialog opens, or the game leaves the screen: no turbo, macro or toggle goes on behind it */
     void releaseTimed() {
-        if (timed.next() < 0 && !timed.toggled()) return;
+        clearAutoRun();
+        if (timed.next() < 0 && !timed.toggled()) { invalidate(); return; }
         stopTimed();
         scheduleHide();
         invalidate();
@@ -1441,6 +1515,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     return true;
                 }
+                if (autoRunLocked && e.getX(i) < getWidth() * 0.5f) {
+                    clearAutoRun();
+                    invalidate();
+                }
                 int own = active() ? ownHit(e.getX(i), e.getY(i)) : -1;
                 if (own >= 0) {   // Home or Capture: pressed here, done when it lifts on it; a timed button starts
                     ownPtr.put(id, own); held[own] = true;
@@ -1457,6 +1535,11 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     waitX[s] = e.getX(i); waitY[s] = e.getY(i); waitT[s] = e.getEventTime();   // sent once it moves or lifts (send)
                     invalidate();   // drawn under the thumb now, in this frame, not only once it moves
                     break;
+                }
+                if (touchGyro && active() && btnGyroPtrId < 0 && gyroButtonAt(e.getX(i), e.getY(i)) >= 0) {
+                    btnGyroPtrId = id;
+                    btnGyroLastX = e.getX(i);
+                    btnGyroLastY = e.getY(i);
                 }
                 if (touchGyro && active() && gyroPtrId < 0 && e.getX(i) >= getWidth() * 0.5f && !onControls(e.getX(i), e.getY(i))) {
                     gyroPtrId = id;
@@ -1486,6 +1569,27 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                         }
                         continue;
                     }
+                    if (pid == btnGyroPtrId) {
+                        float gx = e.getX(i), gy = e.getY(i);
+                        float dx = gx - btnGyroLastX, dy = gy - btnGyroLastY;
+                        btnGyroLastX = gx; btnGyroLastY = gy;
+                        if (host && (dx != 0 || dy != 0)) {
+                            float invX = (invert & 1) != 0 ? 1f : -1f;
+                            float invY = (invert & 2) != 0 ? 1f : -1f;
+                            float scaleRev = 0.5f / Math.max(1f, (float) getHeight());
+                            Native.touchGyro(dx * scaleRev * invX, dy * scaleRev * invY);
+                        }
+                    }
+                    if (leftAutoRun && pid == floatId[0] && floatId[0] >= 0 && waitT[0] < 0) {
+                        float lx = waitX[0], ly = waitY[0], lr = Math.max(1f, floatR[0]);
+                        autoRunX = lx;
+                        autoRunY = ly - lr * 1.85f;
+                        autoRunR = lr;
+                        float dyUp = ly - e.getY(i);
+                        autoRunShown = dyUp > lr * 0.55f || autoRunLocked;
+                        autoRunHovered = autoRunShown && Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= lr * 0.9f;
+                        invalidate();
+                    }
                     if (pid != toggleId && !dropped.contains(pid) && !ownPtr.containsKey(pid)) send(act, pid, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 }
                 break;
@@ -1497,6 +1601,17 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     removeCallbacks(longPress);
                     if (!toggleLong && onToggle(e.getX(i), e.getY(i))) toggle();
                     return true;
+                }
+                if (id == btnGyroPtrId) btnGyroPtrId = -1;
+                if (leftAutoRun && id == floatId[0] && floatId[0] >= 0) {
+                    if (autoRunHovered && leftAutoRunLock) {
+                        int lsIdx = -1;
+                        for (int k = 0; k < n; k++) if (kind[k] == STICK && stick[k] == 0) { lsIdx = k; break; }
+                        if (lsIdx >= 0) lockAutoRun(cx[lsIdx], cy[lsIdx], r[lsIdx]);
+                    }
+                    autoRunHovered = false;
+                    if (!autoRunLocked) autoRunShown = false;
+                    invalidate();
                 }
                 if (id == gyroPtrId) { gyroPtrId = -1; scheduleHide(); return true; }
                 if (dropped.remove(id)) { scheduleHide(); return true; }
@@ -1517,6 +1632,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
+                btnGyroPtrId = -1; clearAutoRun();
                 gyroPtrId = -1; dropped.clear(); ownPtr.clear(); Arrays.fill(held, false); stopTimed();
                 toggleId = -1;
                 removeCallbacks(longPress);
@@ -1619,6 +1735,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb, ControlsDoc.CROSS.equals(list.get(src[i]).style), padArm[i], padWide[i], padTall[i]);
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
             else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
+        }
+        if (leftAutoRun && (autoRunShown || autoRunLocked) && !editing) {
+            painter.opacity = opacity;
+            painter.autoRunBadge(c, autoRunX, autoRunY, autoRunR, autoRunLocked, autoRunHovered);
         }
     }
 
