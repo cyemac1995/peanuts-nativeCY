@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
         });
         dev.peanuts.ui.BottomScreen.onPop(this, () -> { long n = Prefs.addBananaPopped(this); if (poppedText != null) poppedText.setText(poppedLine(n)); });   // a peanut popped on the bottom screen counts as these do (dev.peanuts.ui.BottomPanel; its own tick)
         setContentView(frame);
+        lockLauncherRefresh();
         PadFocus.watch(getWindow());   // a controller: the focus frame (PadFocus)
         build();
         if (!onHome()) dev.peanuts.ui.PagePlace.restore(saved, pageScroll());   // made again (a fold, dark mode, Android ended the process): the page where it was (dev.peanuts.ui.PagePlace)
@@ -623,11 +624,25 @@ public final class MainActivity extends Activity {
     }
 
     private void onResumeViews() {
+        lockLauncherRefresh();
         if (gameBox != null) dev.peanuts.ui.Library.accessNeeded(this, !Environment.isExternalStorageManager() && listNeedsAccess());   // Home: "Allow file access" over its tabs (Library.accessRow)
         awake();   // back on Home: the background moves again (dev.peanuts.ui.Ambient)
         bananas.setRunning(true);
         refreshSettings();
         dev.peanuts.ui.SettingsPage.glancesNow();   // a phone's cards say what they are set to again (a controller paired in Android's settings meanwhile)
+    }
+
+    /** Pin the launcher window to the active display mode's refresh rate so HyperOS LTPO stops flickering 60Hz <-> 120Hz on touch */
+    private void lockLauncherRefresh() {
+        android.view.Display d = getDisplay();
+        if (d == null) return;
+        android.view.Display.Mode cur = d.getMode();
+        if (cur == null) return;
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (lp.preferredDisplayModeId != cur.getModeId()) {
+            lp.preferredDisplayModeId = cur.getModeId();
+            getWindow().setAttributes(lp);
+        }
     }
 
     /** The bananas stop while the screen is covered (a game, the self-test, settings) or off */
