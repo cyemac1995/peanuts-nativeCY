@@ -367,11 +367,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private int autoAdsDelayMs = 220;
     private int zlPtrId = -1, zrAutoPtrId = -1;
     private boolean autoAdsFiring;
-    private final Runnable autoAdsFireTask = () -> {
+    private final Runnable autoAdsFireTask = this::fireAutoAds;
+    private void fireAutoAds() {
         if (zrAutoPtrId < 0 || !input) return;
         autoAdsFiring = true;
         Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 29, TIMED_X - 2 * 9, 0.5f, 0);
-    };
+    }
     // Left stick floating auto-run button & lock (uses pointer ID 31 & 30 inside input_map's 0..31 range)
     private boolean leftAutoRun, leftAutoRunLock = true;
     private boolean autoRunShown, autoRunHovered, autoRunLocked;
