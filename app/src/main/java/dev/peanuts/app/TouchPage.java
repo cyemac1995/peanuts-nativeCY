@@ -169,18 +169,40 @@ public final class TouchPage extends Activity {
         feel.addView(feelRow.view);
         feel.addView(slider("haptics", "Vibration strength", PressFeel.STRENGTH, PressFeel.STRENGTH_DEFAULT, 10, 100));
         feel.addView(toggle("beside", "Touch beside the buttons", "Goes to the game's touch screen", "beside", ControllerSettings.BESIDE).view);
+        java.io.File tgyroFlag = new java.io.File(getFilesDir(), "touch_gyro.on");
+        if (tgyroFlag.exists()) {
+            if (titleId == null) TouchControls.stickMode(this, true, "fixed");
+            else prefs().edit().putString(k("stick_r"), "fixed").commit();
+        }
+        View rightStickView = stickRow(true);
         feel.addView(stickRow(false));
-        feel.addView(stickRow(true));
+        feel.addView(rightStickView);
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
-        java.io.File tgyroFlag = new java.io.File(getFilesDir(), "touch_gyro.on");
         PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", tgyroFlag.exists());
+        Runnable syncRightStickState = () -> {
+            boolean on = tgyroRow.toggle.isChecked();
+            if (on) {
+                if (titleId == null) TouchControls.stickMode(this, true, "fixed");
+                else prefs().edit().putString(k("stick_r"), "fixed").commit();
+                if (rightStickView instanceof ViewGroup && ((ViewGroup) rightStickView).getChildCount() > 1) {
+                    View col = ((ViewGroup) rightStickView).getChildAt(1);
+                    if (col instanceof ViewGroup && ((ViewGroup) col).getChildCount() > 1 && ((ViewGroup) col).getChildAt(1) instanceof TextView)
+                        ((TextView) ((ViewGroup) col).getChildAt(1)).setText("Fixed: where it is drawn (locked while 1:1 touch-to-gyro is on)");
+                }
+            }
+            rightStickView.setEnabled(!on);
+            rightStickView.setClickable(!on);
+            rightStickView.setAlpha(on ? 0.4f : 1.0f);
+        };
         tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
             prefs().edit().putBoolean(k("touch_gyro"), on).commit();
             try { if (on) tgyroFlag.createNewFile(); else tgyroFlag.delete(); } catch (java.io.IOException ignored) {}
+            syncRightStickState.run();
             preview.reload();
         });
+        syncRightStickState.run();
         feel.addView(tgyroRow.view);
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
