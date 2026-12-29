@@ -859,29 +859,35 @@ static void six_sample(SixAxisState *s, int64_t samp, int shakes) {
 static int six_connected(uint32_t h) { return (h & 0xff) < 32 && (style_of(h >> 8 & 0xff) >> (h & 0xff) & 1); }
 static _Atomic int g_tgyro_active;
 static _Atomic uint32_t g_tgyro_x, g_tgyro_y;
+static float g_tgyro_rem_x, g_tgyro_rem_y;
 static float g_tgyro_yaw, g_tgyro_pitch;
+static uint64_t g_tgyro_last_ns;
 __attribute__((visibility("default"))) void dm_touch_gyro_set_active(int on) {
     int prev = atomic_exchange_explicit(&g_tgyro_active, on ? 1 : 0, memory_order_relaxed);
     if (prev != (on ? 1 : 0)) LOG("hid: 1:1 touch-swipe gyro %s", on ? "ON (physical gyro muted)" : "OFF");
     if (!on) {
         atomic_store_explicit(&g_tgyro_x, 0, memory_order_relaxed);
         atomic_store_explicit(&g_tgyro_y, 0, memory_order_relaxed);
+        g_tgyro_rem_x = 0.0f;
+        g_tgyro_rem_y = 0.0f;
         g_tgyro_yaw = 0.0f;
         g_tgyro_pitch = 0.0f;
+        g_tgyro_last_ns = 0;
     }
 }
-__attribute__((visibility("default"))) void dm_touch_gyro_add(float vx, float vy) {
+__attribute__((visibility("default"))) void dm_touch_gyro_add(float drev_x, float drev_y) {
     union { float f; uint32_t u; } ox, oy, nx, ny;
     ox.u = atomic_load_explicit(&g_tgyro_x, memory_order_relaxed);
-    do { nx.f = ox.f + vx; } while (!atomic_compare_exchange_weak_explicit(&g_tgyro_x, &ox.u, nx.u, memory_order_relaxed, memory_order_relaxed));
+    do { nx.f = ox.f + drev_x; } while (!atomic_compare_exchange_weak_explicit(&g_tgyro_x, &ox.u, nx.u, memory_order_relaxed, memory_order_relaxed));
     oy.u = atomic_load_explicit(&g_tgyro_y, memory_order_relaxed);
-    do { ny.f = oy.f + vy; } while (!atomic_compare_exchange_weak_explicit(&g_tgyro_y, &oy.u, ny.u, memory_order_relaxed, memory_order_relaxed));
+    do { ny.f = oy.f + drev_y; } while (!atomic_compare_exchange_weak_explicit(&g_tgyro_y, &oy.u, ny.u, memory_order_relaxed, memory_order_relaxed));
 }
 
 static int six_states(SixAxisState *out, int n, uint32_t h) {
     if (n <= 0) return 0;
     if (!six_connected(h)) { memset(out, 0, sizeof *out * (size_t)n); return 0; }
-    int64_t samp = (int64_t)(guest_ns() / SIX_PERIOD_NS);
+    uint64_t now_t = guest_ns();
+    int64_t samp = (int64_t)(now_t / SIX_PERIOD_NS);
     int pl = player_of(h >> 8 & 0xff), shakes = pl <= 0;
     int tgyro = (pl <= 0) && atomic_load_explicit(&g_tgyro_active, memory_order_relaxed);
     union { float f; uint32_t u; } tx = {.u = 0}, ty = {.u = 0};
@@ -895,20 +901,34 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
         for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
         return n;
     }
+    pthread_once(&g_motion_once, motion_env);
+    float sens = atomic_load_explicit(&g_motion_sens, memory_order_relaxed);
+    g_tgyro_rem_x += tx.f * sens;
+    g_tgyro_rem_y += ty.f * sens;
+
+    // Refresh-rate independent exponential smoothing (~18 ms time constant, identical at 60 Hz & 120 Hz)
+    float dt_s = (g_tgyro_last_ns && now_t > g_tgyro_last_ns) ? (float)(now_t - g_tgyro_last_ns) / 1e9f : (SIX_PERIOD_NS / 1e9f);
+    if (dt_s > 0.1f) dt_s = 0.1f;
+    g_tgyro_last_ns = now_t;
+    float alpha = 1.0f - expf(-dt_s / 0.018f);
+    float step_x = g_tgyro_rem_x * alpha;
+    float step_y = g_tgyro_rem_y * alpha;
+    if (fabsf(g_tgyro_rem_x) < 1e-6f) { step_x = g_tgyro_rem_x; g_tgyro_rem_x = 0.0f; } else g_tgyro_rem_x -= step_x;
+    if (fabsf(g_tgyro_rem_y) < 1e-6f) { step_y = g_tgyro_rem_y; g_tgyro_rem_y = 0.0f; } else g_tgyro_rem_y -= step_y;
+
     int yaw_axis = (dm_opmode() == 0) ? 2 : 1;
-    float vx = tx.f / (float)n;
-    float vy = ty.f / (float)n;
-    float d_yaw = tx.f * (SIX_PERIOD_NS / 1e9f);
-    float d_pitch = ty.f * (SIX_PERIOD_NS / 1e9f);
-    g_tgyro_yaw += d_yaw;
-    g_tgyro_pitch += d_pitch;
+    float window_s = (float)n * (SIX_PERIOD_NS / 1e9f);
+    float vx = step_x / window_s;
+    float vy = step_y / window_s;
+    g_tgyro_yaw += step_x;
+    g_tgyro_pitch += step_y;
     for (int i = 0; i < n; i++) {
         six_sample(&out[i], samp - i, shakes);
         out[i].gyro[yaw_axis] += vx;
         out[i].gyro[0] += vy;
         float frac = (float)(n - i) / (float)n;
-        out[i].angle[yaw_axis] += g_tgyro_yaw - d_yaw * (1.0f - frac);
-        out[i].angle[0] += g_tgyro_pitch - d_pitch * (1.0f - frac);
+        out[i].angle[yaw_axis] += g_tgyro_yaw - step_x * (1.0f - frac);
+        out[i].angle[0] += g_tgyro_pitch - step_y * (1.0f - frac);
     }
     return n;
 }
