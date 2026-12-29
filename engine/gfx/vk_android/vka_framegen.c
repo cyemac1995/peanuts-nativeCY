@@ -359,37 +359,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (wv) { static int told; if (!told++) VLOG("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu): copied in its own format",
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
     VkExtent2D e = {(uint32_t)cw, (uint32_t)ch};
-    extern int dm_opmode(void) __attribute__((weak));
-    int cur_opmode = &dm_opmode ? dm_opmode() : 0;
-    static int resize_cooldown, last_opmode = -1;
-    static uint32_t last_img_w, last_img_h;
-    uint32_t img_w = im ? im->w : e.width;
-    uint32_t img_h = im ? im->h : e.height;
-    int mode_changed = (last_opmode >= 0 && cur_opmode != last_opmode);
-    int img_changed = (last_img_w > 0 && (img_w != last_img_w || img_h != last_img_h));
-    last_opmode = cur_opmode;
-    last_img_w = img_w;
-    last_img_h = img_h;
-    extern void vka_present_request_recreate(void) __attribute__((weak));
-    if (mode_changed || img_changed) {
-        teardown();
-        F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
-        if (&vka_present_request_recreate) vka_present_request_recreate();
-        resize_cooldown = 60;   // wait ~2s for both NVN swapchain and UE4 render targets to finish switching 1080p <-> 720p
-    }
-    if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {
-        teardown();
-        F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
-        resize_cooldown = 60;
-        vka_tex_drop(im);
-        return 0;
-    }
-    if (resize_cooldown > 0) {
-        resize_cooldown--;
-        vka_tex_drop(im);
-        return 0;
-    }
-    if (!F.built || (F.be->uses_flow && F.flow != flow)) {
+    if (!F.built || F.ext.width != e.width || F.ext.height != e.height || (F.be->uses_flow && F.flow != flow)) {
         if (!rebuild(e, flow)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter

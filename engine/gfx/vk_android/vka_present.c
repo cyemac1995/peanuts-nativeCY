@@ -931,7 +931,6 @@ static int present_one(const pq_item *it) {
     if (!g_swap || g_recreate) { if (g_swap) { swap_destroy(0); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
-    if (!im || !im->inited) { vka_tex_drop(im); return 0; }   // keep last valid frame on screen during Docked/Handheld swapchain transitions instead of presenting black
     g_pfmt = present_fmt(it, im); int ownfmt = im && g_pfmt != raw_unorm_twin(im->f.vk);   // a view in the window texture's format: sampled, never blitted (a blit reads the image's format)
     unsigned k = g_fi++ % NFRAME;
     if (!g_fr[k].cb) {
@@ -1302,7 +1301,3 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
 
 
 static void *selftest_main(void *arg) { vka_fp_host("vk-selftest"); int r = nxhost_vk_selftest(NULL, (int)(intptr_t)arg); VLOG("selftest (NXHOST_VK_SELFTEST) ended: %s", r ? "FAILED" : "passed"); return NULL; }
-
-void vka_present_request_recreate(void) {
-    g_recreate = 1;
-}
