@@ -301,27 +301,26 @@ final class ControlsPainter {
         if (!on) c.drawLine(x - r * 0.6f, y + r * 0.6f, x + r * 0.6f, y - r * 0.6f, bar);
     }
 
-    /** Circular >> SPRINT badge above the left stick (matches Borderlands 2 mobile port design) */
+    /** CODM-style upward sprint arrow cap above the left stick */
     void autoRunBadge(Canvas c, float x, float y, float r, boolean locked, boolean hovered) {
-        float br = r * 0.48f;
         boolean lit = locked || hovered;
+        float aw = r * 0.42f, ah = r * 0.22f;
+        android.graphics.Path p = new android.graphics.Path();
+        p.moveTo(x, y - ah * 0.6f);
+        p.lineTo(x + aw, y + ah * 0.55f);
+        p.lineTo(x + aw * 0.55f, y + ah * 0.55f);
+        p.lineTo(x, y - ah * 0.05f);
+        p.lineTo(x - aw * 0.55f, y + ah * 0.55f);
+        p.lineTo(x - aw, y + ah * 0.55f);
+        p.close();
+
         fill.setShader(null);
-        fill.setShadowLayer(2f * dp, 0, dp, argb(0.45f, 0));
-        fill.setColor(lit ? argb(0.88f * clear(), 0xE6B800) : argb(0.62f * clear(), 0x1E2229));
-        c.drawCircle(x, y, br, fill);
+        fill.setShadowLayer(2f * dp, 0, dp, argb(0.55f, 0));
+        fill.setColor(lit ? argb(0.95f * clear(), 0xFFD23C) : argb(0.82f * clear(), 0xFFFFFF));
+        c.drawPath(p, fill);
 
-        edge.setStrokeWidth(Math.max(1.8f * dp, br * 0.09f));
-        edge.setColor(lit ? argb(0.98f * clear(), 0xFFD23C) : argb(0.65f * clear(), 0xFFFFFF));
-        c.drawCircle(x, y, br, edge);
-
-        ink.clearShadowLayer();
-        ink.setColor(argb(0.96f * clear(), 0xFFFFFF));
-        ink.setTextSize(br * 0.95f);
-        c.drawText("»", x, y - (ink.descent() + ink.ascent()) / 2f, ink);
-
-        ink.setShadowLayer(2f * dp, 0, dp, argb(0.75f, 0));
-        ink.setTextSize(br * 0.44f);
-        c.drawText("SPRINT", x, y + br + br * 0.56f, ink);
-        ink.clearShadowLayer();
+        edge.setStrokeWidth(Math.max(1.2f * dp, dp));
+        edge.setColor(lit ? argb(0.95f * clear(), 0xFFD23C) : argb(0.45f * clear(), 0x000000));
+        c.drawPath(p, edge);
     }
 }

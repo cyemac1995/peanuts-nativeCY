@@ -169,8 +169,12 @@ public final class TouchPage extends Activity {
         feel.addView(feelRow.view);
         feel.addView(slider("haptics", "Vibration strength", PressFeel.STRENGTH, PressFeel.STRENGTH_DEFAULT, 10, 100));
         feel.addView(toggle("beside", "Touch beside the buttons", "Goes to the game's touch screen", "beside", ControllerSettings.BESIDE).view);
-        java.io.File tgyroFlag = new java.io.File(getFilesDir(), "touch_gyro.on");
-        if (tgyroFlag.exists()) {
+        java.io.File globalTgyro = new java.io.File(getFilesDir(), "touch_gyro.on");
+        java.io.File gameTgyro = titleId == null ? null : new java.io.File(getFilesDir(), "touch_gyro_" + titleId + ".on");
+        java.io.File gameTgyroOff = titleId == null ? null : new java.io.File(getFilesDir(), "touch_gyro_" + titleId + ".off");
+        boolean initialTgyro = titleId == null ? globalTgyro.exists()
+                : gameTgyro.exists() ? true : gameTgyroOff.exists() ? false : globalTgyro.exists();
+        if (initialTgyro) {
             if (titleId == null) TouchControls.stickMode(this, true, "fixed");
             else prefs().edit().putString(k("stick_r"), "fixed").commit();
         }
@@ -197,7 +201,7 @@ public final class TouchPage extends Activity {
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
-        PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", tgyroFlag.exists());
+        PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", initialTgyro);
         PUi.Setting gyroBtnsRow = row("buttons", "Swipe-to-aim buttons", TouchControls.gyroButtonsLabel(prefs().getString(r("touch_gyro_btns"), TouchControls.DEFAULT_GYRO_BTNS)), null).chevron(this);
         gyroBtnsRow.view.setOnClickListener(v -> {
             String[] ids = TouchControls.GYRO_BTN_IDS;
@@ -237,7 +241,14 @@ public final class TouchPage extends Activity {
         };
         tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
             prefs().edit().putBoolean(k("touch_gyro"), on).commit();
-            try { if (on) tgyroFlag.createNewFile(); else tgyroFlag.delete(); } catch (java.io.IOException ignored) {}
+            try {
+                if (titleId == null) {
+                    if (on) globalTgyro.createNewFile(); else globalTgyro.delete();
+                } else {
+                    if (on) { gameTgyro.createNewFile(); gameTgyroOff.delete(); }
+                    else { gameTgyroOff.createNewFile(); gameTgyro.delete(); }
+                }
+            } catch (java.io.IOException ignored) {}
             syncRightStickState.run();
             preview.reload();
         });
@@ -268,6 +279,8 @@ public final class TouchPage extends Activity {
                         SharedPreferences.Editor e = prefs().edit();
                         for (String own : ControllerSettings.owned(prefs().getAll().keySet(), titleId)) e.remove(own);
                         e.commit();
+                        if (gameTgyro != null) gameTgyro.delete();
+                        if (gameTgyroOff != null) gameTgyroOff.delete();
                         recreate();
                     })).chevron(this).view);
             PadFocus.watch(getWindow());

@@ -204,12 +204,18 @@ final class Lsfg {
             RadioGroup g = new RadioGroup(c);
             for (int i = 0; i < o.length; i++) {
                 final int pickVal = o[i];
+                final int btnId = 3400 + i;
                 RadioButton b = new RadioButton(c);
                 b.setText(FrameGenChoice.label(pickVal));
-                b.setId(3400 + i);
+                b.setId(btnId);
                 g.addView(b);
                 if (pickVal == choice(c, titleId)) b.setChecked(true);
-                b.setOnClickListener(v -> { choice(c, titleId, pickVal); vis.run(); apply.run(); });
+                b.setOnClickListener(v -> {
+                    if (g.getCheckedRadioButtonId() != btnId) g.check(btnId);
+                    choice(c, titleId, pickVal);
+                    vis.run();
+                    apply.run();
+                });
             }
             g.setOnCheckedChangeListener((gr, id) -> { if (id >= 3400 && id - 3400 < o.length) { choice(c, titleId, o[id - 3400]); vis.run(); apply.run(); } });
             box.addView(g);
