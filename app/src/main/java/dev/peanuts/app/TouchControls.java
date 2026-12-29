@@ -447,7 +447,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         autoRunHovered = false;
         int w = getWidth(), h = getHeight();
         if (input && w > 0 && h > 0) {
-            float sx = (smode != StickFloat.FIXED ? stickCx - PARK * w : stickCx) / w;
+            float sx = (smode[0] != StickFloat.FIXED ? stickCx - PARK * w : stickCx) / w;
             float sy0 = stickCy / h;
             float sy1 = Math.max(0f, (stickCy - stickR * 0.95f) / h);
             Native.touch2(MotionEvent.ACTION_POINTER_DOWN, AUTORUN_ID, sx, sy0, 0);
