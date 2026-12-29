@@ -242,7 +242,7 @@ public final class TouchPage extends Activity {
         feel.addView(gyroBtnsRow.view);
 
         PUi.Setting autoAdsRow = toggle("controller", "Auto-ADS on ZR", "Pressing ZR automatically aims down sights (ZL) before firing; fires instantly if ZL is already held", "auto_ads_zr", false);
-        View autoAdsDelayView = slider("motion", "Auto-ADS fire delay (ms)", "auto_ads_ms", 220, 50, 500);
+        View autoAdsDelayView = slider("motion", "Auto-ADS fire delay (ms)", "auto_ads_ms", 2.2f, 50, 500);
         Runnable syncAutoAdsUi = () -> {
             boolean adsOn = autoAdsRow.toggle.isChecked();
             autoAdsDelayView.setEnabled(adsOn);
