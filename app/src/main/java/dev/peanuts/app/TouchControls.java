@@ -252,7 +252,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         boolean sticksChanged = !sticksNow().equals(sticksRead);   // Left / Right stick on the page (every game's on a default screen, or the game's own)
         if (layoutChanged || sticksChanged || touchGyro != touchGyroBefore || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         if (input) Native.touchInvert(invert);
-        Native.touchGyroActive(touchGyro && active() && !editing);
+        if (host) Native.touchGyroActive(touchGyro && active() && !editing);
         scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
     }
@@ -368,7 +368,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private void apply() {
         stopTimed();
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
-        Native.touchGyroActive(touchGyro && active() && !editing);
+        if (host) Native.touchGyroActive(touchGyro && active() && !editing);
         scheduleHide();
         Arrays.fill(pressed, 0); Arrays.fill(prev, 0); Arrays.fill(sticks, 0);
         if (!active() || editing && !trying) Arrays.fill(floatId, -1);   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
@@ -1478,7 +1478,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                         float dx = gx - gyroLastX, dy = gy - gyroLastY;
                         long dtMs = Math.max(1L, gt - gyroLastT);
                         gyroLastX = gx; gyroLastY = gy; gyroLastT = gt;
-                        if (dx != 0 || dy != 0) {
+                        if (host && (dx != 0 || dy != 0)) {
                             float invX = (invert & 1) != 0 ? 1f : -1f;
                             float invY = (invert & 2) != 0 ? 1f : -1f;
                             float k = swipeSens * 0.08f * (1000f / dtMs);
