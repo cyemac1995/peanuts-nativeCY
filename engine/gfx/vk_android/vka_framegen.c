@@ -397,6 +397,12 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     vka_fg_pace_out po = vka_fg_pace_step(&F.pacer, &F.count, &F.warm_streak, LSFG_MAX_GENERATIONS, mult, target, period, rns, mono_s(), F.prev_ng, acq_s, game_wait_s);
     int warm = po.warm, capped = po.capped;
     size_t ng = po.ng;
+    if (!ng && !capped && F.built) {
+        size_t want_ng = (size_t)(mult < 2 ? 1 : mult > 4 ? 3 : mult - 1);
+        if (want_ng > LSFG_MAX_GENERATIONS) want_ng = LSFG_MAX_GENERATIONS;
+        ng = want_ng;
+        F.count++;
+    }
     { static int was_thr, nthr;
       if (po.throttled && (!was_thr || nthr < 4) && nthr < 16) {
           nthr++;
