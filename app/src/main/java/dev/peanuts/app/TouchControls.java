@@ -212,9 +212,11 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         swipeSens = p.getFloat(own(p, "swipe"), ControllerSettings.SWIPE);
         boolean prevTgyro = touchGyro;
         java.io.File dir = getContext().getFilesDir();
-        if (titleId != null && new java.io.File(dir, "touch_gyro_" + titleId + ".on").exists()) touchGyro = true;
+        String gKey = titleId == null ? null : ControllerSettings.gameKey("touch_gyro", titleId);
+        if (gKey != null && p.contains(gKey)) touchGyro = p.getBoolean(gKey, false);
+        else if (titleId != null && new java.io.File(dir, "touch_gyro_" + titleId + ".on").exists()) touchGyro = true;
         else if (titleId != null && new java.io.File(dir, "touch_gyro_" + titleId + ".off").exists()) touchGyro = false;
-        else touchGyro = new java.io.File(dir, "touch_gyro.on").exists();
+        else touchGyro = p.contains("touch_gyro") ? p.getBoolean("touch_gyro", false) : new java.io.File(dir, "touch_gyro.on").exists();
         gyroButtons = parseGyroButtons(p.getString(own(p, "touch_gyro_btns"), DEFAULT_GYRO_BTNS));
         leftAutoRun = p.getBoolean(own(p, "left_autorun"), false);
         leftAutoRunLock = p.getBoolean(own(p, "left_autorun_lock"), true);
@@ -478,11 +480,11 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
 
     private void lockAutoRun(float stickCx, float stickCy, float stickR) {
         if (!leftAutoRun || !leftAutoRunLock) return;
+        if (autoRunLocked) return;
         removeCallbacks(autoRunKeepAlive);
-        if (autoRunLocked && input) Native.touch2(MotionEvent.ACTION_POINTER_UP, AUTORUN_ID, 0, 0, 0);
         autoRunLocked = true;
         autoRunShown = true;
-        autoRunHovered = false;
+        autoRunHovered = true;
         int w = getWidth(), h = getHeight();
         if (input && w > 0 && h > 0) {
             autoRunSx = (smode[0] != StickFloat.FIXED ? stickCx - PARK * w : stickCx) / w;
@@ -490,13 +492,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             autoRunSy1 = Math.max(0f, (stickCy - stickR * 0.98f) / h);
             Native.touch2(MotionEvent.ACTION_POINTER_DOWN, AUTORUN_ID, autoRunSx, sy0, 0);
             Native.touch2(MotionEvent.ACTION_MOVE, AUTORUN_ID, autoRunSx, autoRunSy1, 0);
-            postDelayed(autoRunKeepAlive, 100);
+            postDelayed(autoRunKeepAlive, 80);
             postDelayed(() -> {
                 if (autoRunLocked && input && (timedBits & (1L << 4)) != 0) {
                     Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 30, TIMED_X - 2 * 4, 0.5f, 0);
                     postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 30, TIMED_X - 2 * 4, 0.5f, 0); }, 120);
                 }
-            }, 30);
+            }, 15);
         }
         if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
@@ -1561,8 +1563,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     return true;
                 }
                 if (autoRunLocked) {
-                    boolean tappedBadge = Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= autoRunR * 0.55f;
-                    if (tappedBadge || e.getX(i) < getWidth() * 0.5f) {
+                    boolean tappedBadge = Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= autoRunR * 0.65f;
+                    if (tappedBadge || e.getX(i) < getWidth() * 0.55f) {
                         clearAutoRun();
                         invalidate();
                         if (tappedBadge) return true;
@@ -1648,11 +1650,15 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     if (leftAutoRun && pid == floatId[0] && floatId[0] >= 0 && waitT[0] < 0) {
                         float lx = waitX[0], ly = waitY[0], lr = Math.max(1f, floatR[0]);
                         autoRunX = lx;
-                        autoRunY = ly - lr * 1.38f;   // CODM-style upward arrow right above the left stick ring
+                        autoRunY = ly - lr * 1.42f;
                         autoRunR = lr;
                         float dyUp = ly - e.getY(i);
-                        autoRunShown = dyUp > lr * 0.35f || autoRunLocked;
-                        autoRunHovered = autoRunShown && Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= lr * 0.45f;
+                        boolean inTopArrows = dyUp >= lr * 1.10f && Math.abs(e.getX(i) - lx) <= lr * 0.65f;
+                        if (inTopArrows && leftAutoRunLock && !autoRunLocked) {
+                            lockAutoRun(lx, ly, lr);
+                        }
+                        autoRunHovered = autoRunLocked;
+                        autoRunShown = autoRunLocked;
                         invalidate();
                     }
                     if (pid != toggleId && !dropped.contains(pid) && !ownPtr.containsKey(pid)) send(act, pid, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
@@ -1807,9 +1813,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
             else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
         }
-        if (leftAutoRun && (autoRunShown || autoRunLocked) && !editing) {
+        if (leftAutoRun && autoRunLocked && !editing) {
             painter.opacity = opacity;
-            painter.autoRunBadge(c, autoRunX, autoRunY, autoRunR, autoRunLocked, autoRunHovered);
+            painter.autoRunBadge(c, autoRunX, autoRunY, autoRunR, true, true);
         }
     }
 
