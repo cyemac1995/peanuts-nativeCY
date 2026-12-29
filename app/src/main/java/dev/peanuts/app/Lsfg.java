@@ -202,8 +202,16 @@ final class Lsfg {
         if (withChoice) {   // a list as the Upscaler's in Settings, applied at once
             int[] o = FrameGenChoice.offered(BuildConfig.NX_ZEROFG);
             RadioGroup g = new RadioGroup(c);
-            for (int i = 0; i < o.length; i++) { RadioButton b = new RadioButton(c); b.setText(FrameGenChoice.label(o[i])); b.setId(3400 + i); g.addView(b); if (o[i] == choice(c, titleId)) b.setChecked(true); }
-            g.setOnCheckedChangeListener((gr, id) -> { choice(c, titleId, o[id - 3400]); vis.run(); apply.run(); });
+            for (int i = 0; i < o.length; i++) {
+                final int pickVal = o[i];
+                RadioButton b = new RadioButton(c);
+                b.setText(FrameGenChoice.label(pickVal));
+                b.setId(3400 + i);
+                g.addView(b);
+                if (pickVal == choice(c, titleId)) b.setChecked(true);
+                b.setOnClickListener(v -> { choice(c, titleId, pickVal); vis.run(); apply.run(); });
+            }
+            g.setOnCheckedChangeListener((gr, id) -> { if (id >= 3400 && id - 3400 < o.length) { choice(c, titleId, o[id - 3400]); vis.run(); apply.run(); } });
             box.addView(g);
             if (titleId != null) { TextView own = new TextView(c); own.setText("The generator is kept for this game. The other choices count for every game."); own.setTextSize(12); box.addView(own); }
         }
