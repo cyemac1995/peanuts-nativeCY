@@ -362,14 +362,21 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     extern int dm_opmode(void) __attribute__((weak));
     int cur_opmode = &dm_opmode ? dm_opmode() : 0;
     static int resize_cooldown, last_opmode = -1;
-    if (last_opmode >= 0 && cur_opmode != last_opmode) {
-        if (F.built) teardown();
-        resize_cooldown = 45;   // Handheld <-> Docked mode changed: let new NVN swapchain settle before rebuilding ZeroFG
-    }
+    static uint32_t last_img_w, last_img_h;
+    uint32_t img_w = im ? im->w : e.width;
+    uint32_t img_h = im ? im->h : e.height;
+    int mode_changed = (last_opmode >= 0 && cur_opmode != last_opmode);
+    int img_changed = (last_img_w > 0 && (img_w != last_img_w || img_h != last_img_h));
     last_opmode = cur_opmode;
+    last_img_w = img_w;
+    last_img_h = img_h;
+    if (mode_changed || img_changed) {
+        if (F.built) teardown();
+        resize_cooldown = 60;   // wait ~2s for both NVN swapchain and UE4 render targets to finish switching 1080p <-> 720p
+    }
     if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {
         teardown();
-        resize_cooldown = 45;   // let Unreal finish tearing down old 1080p/720p passes (~1.5s) before rebuilding ZeroFG
+        resize_cooldown = 60;
         vka_tex_drop(im);
         return 0;
     }
