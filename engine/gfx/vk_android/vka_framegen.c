@@ -371,11 +371,13 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     last_img_w = img_w;
     last_img_h = img_h;
     if (mode_changed || img_changed) {
-        if (F.built) teardown();
+        teardown();
+        F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
         resize_cooldown = 60;   // wait ~2s for both NVN swapchain and UE4 render targets to finish switching 1080p <-> 720p
     }
     if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {
         teardown();
+        F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
         resize_cooldown = 60;
         vka_tex_drop(im);
         return 0;
@@ -397,12 +399,6 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     vka_fg_pace_out po = vka_fg_pace_step(&F.pacer, &F.count, &F.warm_streak, LSFG_MAX_GENERATIONS, mult, target, period, rns, mono_s(), F.prev_ng, acq_s, game_wait_s);
     int warm = po.warm, capped = po.capped;
     size_t ng = po.ng;
-    if (!ng && !capped && F.built) {
-        size_t want_ng = (size_t)(mult < 2 ? 1 : mult > 4 ? 3 : mult - 1);
-        if (want_ng > LSFG_MAX_GENERATIONS) want_ng = LSFG_MAX_GENERATIONS;
-        ng = want_ng;
-        F.count++;
-    }
     { static int was_thr, nthr;
       if (po.throttled && (!was_thr || nthr < 4) && nthr < 16) {
           nthr++;
