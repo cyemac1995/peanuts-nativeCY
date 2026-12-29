@@ -866,6 +866,11 @@ static uint64_t g_tgyro_last_ns;
 __attribute__((visibility("default"))) void dm_touch_gyro_set_active(int on) {
     int prev = atomic_exchange_explicit(&g_tgyro_active, on ? 1 : 0, memory_order_relaxed);
     if (prev != (on ? 1 : 0)) LOG("hid: 1:1 touch-swipe gyro %s", on ? "ON (physical gyro muted)" : "OFF");
+    pthread_mutex_lock(&g_phone_motion.mu);
+    motion_reset(&g_phone_motion.st);
+    g_phone_motion.last_ns = 0;
+    g_phone_motion.hist_n = 0;
+    pthread_mutex_unlock(&g_phone_motion.mu);
     if (!on) {
         atomic_store_explicit(&g_tgyro_x, 0, memory_order_relaxed);
         atomic_store_explicit(&g_tgyro_y, 0, memory_order_relaxed);
@@ -891,46 +896,73 @@ static int six_states(SixAxisState *out, int n, uint32_t h) {
     int64_t samp = (int64_t)(now_t / SIX_PERIOD_NS);
     int pl = player_of(h >> 8 & 0xff), shakes = pl <= 0;
     int tgyro = (pl <= 0) && atomic_load_explicit(&g_tgyro_active, memory_order_relaxed);
-    union { float f; uint32_t u; } tx = {.u = 0}, ty = {.u = 0};
-    if (tgyro) {
-        tx.u = atomic_exchange_explicit(&g_tgyro_x, 0, memory_order_relaxed);
-        ty.u = atomic_exchange_explicit(&g_tgyro_y, 0, memory_order_relaxed);
-    }
-    motion_state ms;
-    if (!tgyro && motion_live(pl, &ms)) {
-        enum { HN = 40 }; motion_state hs[HN]; int hn = n > 1 ? motion_live_hist(pl, hs, n < HN ? n : HN) : 0;   // each entry is the sample of its time (motion_live_hist), not the newest
-        for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
+    if (!tgyro) {
+        motion_state ms;
+        if (motion_live(pl, &ms)) {
+            enum { HN = 40 }; motion_state hs[HN]; int hn = n > 1 ? motion_live_hist(pl, hs, n < HN ? n : HN) : 0;
+            for (int i = 0; i < n; i++) six_sample_live(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
+            return n;
+        }
+        for (int i = 0; i < n; i++) six_sample(&out[i], samp - i, shakes);
         return n;
     }
+
+    // If a game polls both Left and Right Joy-Con handles in the same frame (< 2.5 ms apart), mirror the same state without splitting or double-counting
+    static SixAxisState s_cached_out[16];
+    static int s_cached_n;
+    static uint32_t s_cached_h;
+    if (g_tgyro_last_ns && now_t >= g_tgyro_last_ns && (now_t - g_tgyro_last_ns) < 2500000ull && h != s_cached_h && n == s_cached_n && n <= 16) {
+        memcpy(out, s_cached_out, sizeof(SixAxisState) * (size_t)n);
+        return n;
+    }
+
+    union { float f; uint32_t u; } tx, ty;
+    tx.u = atomic_exchange_explicit(&g_tgyro_x, 0, memory_order_relaxed);
+    ty.u = atomic_exchange_explicit(&g_tgyro_y, 0, memory_order_relaxed);
     pthread_once(&g_motion_once, motion_env);
     float sens = atomic_load_explicit(&g_motion_sens, memory_order_relaxed);
     g_tgyro_rem_x += tx.f * sens;
     g_tgyro_rem_y += ty.f * sens;
 
-    // Refresh-rate independent exponential smoothing (~18 ms time constant, identical at 60 Hz & 120 Hz)
-    float dt_s = (g_tgyro_last_ns && now_t > g_tgyro_last_ns) ? (float)(now_t - g_tgyro_last_ns) / 1e9f : (SIX_PERIOD_NS / 1e9f);
+    float sample_s = SIX_PERIOD_NS / 1e9f;
+    float dt_s = (g_tgyro_last_ns && now_t > g_tgyro_last_ns) ? (float)(now_t - g_tgyro_last_ns) / 1e9f : sample_s;
+    if (dt_s < sample_s) dt_s = sample_s;
     if (dt_s > 0.1f) dt_s = 0.1f;
     g_tgyro_last_ns = now_t;
+
     float alpha = 1.0f - expf(-dt_s / 0.018f);
     float step_x = g_tgyro_rem_x * alpha;
     float step_y = g_tgyro_rem_y * alpha;
     if (fabsf(g_tgyro_rem_x) < 1e-6f) { step_x = g_tgyro_rem_x; g_tgyro_rem_x = 0.0f; } else g_tgyro_rem_x -= step_x;
     if (fabsf(g_tgyro_rem_y) < 1e-6f) { step_y = g_tgyro_rem_y; g_tgyro_rem_y = 0.0f; } else g_tgyro_rem_y -= step_y;
 
+    // Spread step across the k newest samples covering this frame's dt_s so 30fps, 60fps, and 120fps integrate the exact same angle
+    int k = (int)lrintf(dt_s / sample_s);
+    if (k < 1) k = 1;
+    if (k > n) k = n;
+    float active_s = (float)k * sample_s;
+    float vx = step_x / active_s;
+    float vy = step_y / active_s;
+
     int yaw_axis = 2;
-    float window_s = (float)n * (SIX_PERIOD_NS / 1e9f);
-    float vx = step_x / window_s;
-    float vy = step_y / window_s;
     g_tgyro_yaw += step_x;
     g_tgyro_pitch += step_y;
     for (int i = 0; i < n; i++) {
-        six_sample(&out[i], samp - i, shakes);
-        out[i].gyro[yaw_axis] += vx;
-        out[i].gyro[0] += vy;
-        float frac = (float)(n - i) / (float)n;
-        out[i].angle[yaw_axis] += g_tgyro_yaw - step_x * (1.0f - frac);
-        out[i].angle[0] += g_tgyro_pitch - step_y * (1.0f - frac);
+        six_sample(&out[i], samp - i, 0);
+        if (i < k) {
+            out[i].gyro[yaw_axis] = vx;
+            out[i].gyro[0] = vy;
+            float frac = (float)(k - i) / (float)k;
+            out[i].angle[yaw_axis] = g_tgyro_yaw - step_x * (1.0f - frac);
+            out[i].angle[0] = g_tgyro_pitch - step_y * (1.0f - frac);
+        } else {
+            out[i].angle[yaw_axis] = g_tgyro_yaw - step_x;
+            out[i].angle[0] = g_tgyro_pitch - step_y;
+        }
     }
+    s_cached_h = h;
+    s_cached_n = n;
+    if (n <= 16) memcpy(s_cached_out, out, sizeof(SixAxisState) * (size_t)n);
     return n;
 }
 
