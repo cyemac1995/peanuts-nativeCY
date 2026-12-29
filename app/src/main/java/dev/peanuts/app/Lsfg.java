@@ -87,7 +87,7 @@ final class Lsfg {
         return FrameGenChoice.name(v) + " \u00B7 " + (target(c) > 0 ? target(c) + " fps" : multiplier(c) + "x");
     }
     static int multiplier(Context c) { return prefs(c).getInt("lsfg_mult", 2); }
-    static int target(Context c) { return prefs(c).getInt("lsfg_target", 0); }
+    static int target(Context c) { return prefs(c).getInt("lsfg_target", 60); }
     /** The options count for every game (the in-game menu's rows and rows()) */
     static void multiplier(Context c, int v) { prefs(c).edit().putInt("lsfg_mult", v).commit(); }
     static void target(Context c, int v) { prefs(c).edit().putInt("lsfg_target", v).commit(); }
@@ -250,7 +250,8 @@ final class Lsfg {
     static void push(Context c, String titleId) {
         boolean enabled = on(c, titleId);
         String b = backendOf(c, titleId);
-        if (enabled) { Native.frameGenBackendSet(b); sentBackend = b; }
+        Native.frameGenBackendSet(b);
+        sentBackend = enabled ? b : null;
         dev.peanuts.display.RunningDisplayMode.beforeFrameGeneration(c, enabled);   // release the window request before enabling FG
         Native.frameGenSet(enabled, multiplier(c), target(c), flow(c));
     }

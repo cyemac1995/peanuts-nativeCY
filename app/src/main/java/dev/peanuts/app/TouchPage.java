@@ -181,23 +181,8 @@ public final class TouchPage extends Activity {
         View rightStickView = stickRow(true);
         feel.addView(stickRow(false));
         feel.addView(rightStickView);
-        PUi.Setting autoRunRow = toggle("controller", "Floating auto-run button", "Shows a floating sprint lock badge above the left stick when pushing forward", "left_autorun", false);
-        PUi.Setting autoRunLockRow = toggle("controller", "Lock auto-run on slide", "Sliding onto the floating auto-run badge locks forward sprint until tapped", "left_autorun_lock", true);
-        Runnable syncAutoRunUi = () -> {
-            boolean arOn = autoRunRow.toggle.isChecked();
-            autoRunLockRow.view.setEnabled(arOn);
-            autoRunLockRow.view.setClickable(arOn);
-            autoRunLockRow.toggle.setEnabled(arOn);
-            autoRunLockRow.view.setAlpha(arOn ? 1.0f : 0.4f);
-        };
-        autoRunRow.toggle.setOnCheckedChangeListener((b, on) -> {
-            prefs().edit().putBoolean(k("left_autorun"), on).commit();
-            syncAutoRunUi.run();
-            preview.reload();
-        });
-        syncAutoRunUi.run();
+        PUi.Setting autoRunRow = toggle("controller", "Floating auto-run button", "Sliding your thumb up to the sprint arrow above the left stick triggers sprint while held", "left_autorun", false);
         feel.addView(autoRunRow.view);
-        feel.addView(autoRunLockRow.view);
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
