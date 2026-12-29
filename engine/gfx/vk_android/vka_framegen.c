@@ -370,9 +370,11 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     last_opmode = cur_opmode;
     last_img_w = img_w;
     last_img_h = img_h;
+    extern void vka_present_request_recreate(void) __attribute__((weak));
     if (mode_changed || img_changed) {
         teardown();
         F.state = 0; F.be = NULL; atomic_store(&g_backend, -1);
+        if (&vka_present_request_recreate) vka_present_request_recreate();
         resize_cooldown = 60;   // wait ~2s for both NVN swapchain and UE4 render targets to finish switching 1080p <-> 720p
     }
     if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {

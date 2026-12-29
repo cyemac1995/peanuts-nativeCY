@@ -1302,3 +1302,7 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
 
 
 static void *selftest_main(void *arg) { vka_fp_host("vk-selftest"); int r = nxhost_vk_selftest(NULL, (int)(intptr_t)arg); VLOG("selftest (NXHOST_VK_SELFTEST) ended: %s", r ? "FAILED" : "passed"); return NULL; }
+
+void vka_present_request_recreate(void) {
+    g_recreate = 1;
+}
