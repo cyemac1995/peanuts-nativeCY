@@ -521,7 +521,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             boolean right = c.id.equals("stick_r");
             if (!placed) c.mode = stickMode(getContext(), right);   // a screen without a layout: Settings' Left stick / Right stick
             String gm = titleId == null ? null : prefs().getString(ControllerSettings.gameKey(right ? "stick_r" : "stick_l", titleId), null);   // the game's own: over any layout's
-            smode[right ? 1 : 0] = StickFloat.mode(gm != null ? gm : (right && touchGyro && !editing ? stickMode(getContext(), true) : c.mode));
+            smode[right ? 1 : 0] = (right && touchGyro && !editing) ? StickFloat.FIXED : StickFloat.mode(gm != null ? gm : c.mode);
         }
         sticksRead = sticksNow();
         float[][] at = ControlsDoc.place(shifted(list, w >= h), w, h, d, !placed);
