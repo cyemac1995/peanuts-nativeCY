@@ -359,7 +359,19 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (wv) { static int told; if (!told++) VLOG("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu): copied in its own format",
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
     VkExtent2D e = {(uint32_t)cw, (uint32_t)ch};
-    if (!F.built || F.ext.width != e.width || F.ext.height != e.height || (F.be->uses_flow && F.flow != flow)) {
+    static int resize_cooldown;
+    if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {
+        teardown();
+        resize_cooldown = 4;   // let the new Docked/Handheld NVN swapchain settle before rebuilding ZeroFG
+        vka_tex_drop(im);
+        return 0;
+    }
+    if (resize_cooldown > 0) {
+        resize_cooldown--;
+        vka_tex_drop(im);
+        return 0;
+    }
+    if (!F.built || (F.be->uses_flow && F.flow != flow)) {
         if (!rebuild(e, flow)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
