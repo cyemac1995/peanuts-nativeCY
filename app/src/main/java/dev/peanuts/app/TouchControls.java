@@ -445,7 +445,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     }
 
     private void clearAutoRun() {
-        if (autoRunLocked && input) Native.touch2(MotionEvent.ACTION_POINTER_UP, AUTORUN_ID, 0, 0, 0);
+        if (autoRunLocked && input) {
+            Native.touch2(MotionEvent.ACTION_MOVE, AUTORUN_ID, 0, 0, 0);
+            Native.touch2(MotionEvent.ACTION_POINTER_UP, AUTORUN_ID, 0, 0, 0);
+        }
         autoRunLocked = false;
         autoRunShown = false;
         autoRunHovered = false;
@@ -474,10 +477,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             float sy1 = Math.max(0f, (stickCy - stickR * 0.95f) / h);
             Native.touch2(MotionEvent.ACTION_POINTER_DOWN, AUTORUN_ID, sx, sy0, 0);
             Native.touch2(MotionEvent.ACTION_MOVE, AUTORUN_ID, sx, sy1, 0);
-            if ((timedBits & (1L << 4)) != 0) {
-                Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 30, TIMED_X - 2 * 4, 0.5f, 0);
-                postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 30, TIMED_X - 2 * 4, 0.5f, 0); }, 60);
-            }
+            postDelayed(() -> {
+                if (autoRunLocked && input && (timedBits & (1L << 4)) != 0) {
+                    Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 30, TIMED_X - 2 * 4, 0.5f, 0);
+                    postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 30, TIMED_X - 2 * 4, 0.5f, 0); }, 80);
+                }
+            }, 20);
         }
         if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
@@ -1541,9 +1546,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     return true;
                 }
-                if (autoRunLocked && e.getX(i) < getWidth() * 0.5f) {
-                    clearAutoRun();
-                    invalidate();
+                if (autoRunLocked) {
+                    boolean tappedBadge = Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= autoRunR * 0.55f;
+                    if (tappedBadge || e.getX(i) < getWidth() * 0.5f) {
+                        clearAutoRun();
+                        invalidate();
+                        if (tappedBadge) return true;
+                    }
                 }
                 int own = active() ? ownHit(e.getX(i), e.getY(i)) : -1;
                 if (own >= 0) {   // Home or Capture: pressed here, done when it lifts on it; a timed button starts
@@ -1625,11 +1634,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     if (leftAutoRun && pid == floatId[0] && floatId[0] >= 0 && waitT[0] < 0) {
                         float lx = waitX[0], ly = waitY[0], lr = Math.max(1f, floatR[0]);
                         autoRunX = lx;
-                        autoRunY = ly - lr * 1.85f;
+                        autoRunY = ly - lr * 2.55f;   // CODM-style spacing well above the left stick
                         autoRunR = lr;
                         float dyUp = ly - e.getY(i);
-                        autoRunShown = dyUp > lr * 0.35f || autoRunLocked;
-                        autoRunHovered = autoRunShown && Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= lr * 1.15f;
+                        autoRunShown = dyUp > lr * 0.45f || autoRunLocked;
+                        // Trigger ONLY when finger is inside the circular button boundary (br = lr * 0.48f)
+                        autoRunHovered = autoRunShown && Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= lr * 0.52f;
                         invalidate();
                     }
                     if (pid != toggleId && !dropped.contains(pid) && !ownPtr.containsKey(pid)) send(act, pid, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
