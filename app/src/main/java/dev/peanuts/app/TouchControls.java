@@ -449,12 +449,15 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         if (input && w > 0 && h > 0) {
             float sx = (smode[0] != StickFloat.FIXED ? stickCx - PARK * w : stickCx) / w;
             float sy0 = stickCy / h;
-            float sy1 = Math.max(0f, (stickCy - stickR * 0.95f) / h);
+            float sy1 = (stickCy - stickR * 0.95f) / h;
             Native.touch2(MotionEvent.ACTION_POINTER_DOWN, AUTORUN_ID, sx, sy0, 0);
             Native.touch2(MotionEvent.ACTION_MOVE, AUTORUN_ID, sx, sy1, 0);
-            // Pulse L3 sprint button once on lock
-            Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 38, TIMED_X - 2 * 4, 0.5f, 0);
-            postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 38, TIMED_X - 2 * 4, 0.5f, 0); }, 60);
+            // Pulse L3 sprint button via parked timed slot if available, or re-send stick move after 30ms
+            if ((timedBits & (1L << 4)) != 0) {
+                Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 38, TIMED_X - 2 * 4, 0.5f, 0);
+                postDelayed(() -> { if (input) Native.touch2(MotionEvent.ACTION_POINTER_UP, 38, TIMED_X - 2 * 4, 0.5f, 0); }, 80);
+            }
+            postDelayed(() -> { if (autoRunLocked && input) Native.touch2(MotionEvent.ACTION_MOVE, AUTORUN_ID, sx, sy1, 0); }, 40);
         }
         if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         invalidate();
@@ -617,6 +620,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         }
         Arrays.fill(held, false); ownPtr.clear();
         tr = 10 * u; tx = w / 2f; ty = m + tr;   // small and faint (onDraw); its touch area is larger (onToggle)
+        if (leftAutoRun) timedBits |= (1L << 4);   // reserve parked L3 sprint button for floating auto-run lock
         // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (input_map.c)
         while (nHost + Long.bitCount(timedBits) > MAX) timedBits &= ~Long.highestOneBit(timedBits);   // a file can ask for more than the editor lets a screen have
         float[] f = new float[(nHost + Long.bitCount(timedBits)) * 6];
@@ -1586,8 +1590,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                         autoRunY = ly - lr * 1.85f;
                         autoRunR = lr;
                         float dyUp = ly - e.getY(i);
-                        autoRunShown = dyUp > lr * 0.55f || autoRunLocked;
-                        autoRunHovered = autoRunShown && Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= lr * 0.9f;
+                        autoRunShown = dyUp > lr * 0.35f || autoRunLocked;
+                        autoRunHovered = autoRunShown && Math.hypot(e.getX(i) - autoRunX, e.getY(i) - autoRunY) <= lr * 1.15f;
                         invalidate();
                     }
                     if (pid != toggleId && !dropped.contains(pid) && !ownPtr.containsKey(pid)) send(act, pid, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
