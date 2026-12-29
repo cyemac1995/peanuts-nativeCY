@@ -359,7 +359,14 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (wv) { static int told; if (!told++) VLOG("frame generation: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d (owner serial %llu): copied in its own format",
                                                 (unsigned long long)serial, format, wv, im->f.vk, (unsigned long long)im->serial); }
     VkExtent2D e = {(uint32_t)cw, (uint32_t)ch};
-    static int resize_cooldown;
+    extern int dm_opmode(void) __attribute__((weak));
+    int cur_opmode = &dm_opmode ? dm_opmode() : 0;
+    static int resize_cooldown, last_opmode = -1;
+    if (last_opmode >= 0 && cur_opmode != last_opmode) {
+        if (F.built) teardown();
+        resize_cooldown = 45;   // Handheld <-> Docked mode changed: let new NVN swapchain settle before rebuilding ZeroFG
+    }
+    last_opmode = cur_opmode;
     if (F.built && (F.ext.width != e.width || F.ext.height != e.height)) {
         teardown();
         resize_cooldown = 45;   // let Unreal finish tearing down old 1080p/720p passes (~1.5s) before rebuilding ZeroFG
