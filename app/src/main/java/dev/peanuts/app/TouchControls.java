@@ -225,8 +225,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         if (touchGyro != prevTgyro) note("1:1 touch-gyro state: " + (touchGyro ? "ON" : "OFF") + " (input=" + input + ")");
         roomy = p.getBoolean("large_size", true);
         invert = ControllerSettings.invert(p.getBoolean(own(p, "invert_x"), ControllerSettings.INVERT), p.getBoolean(own(p, "invert_y"), ControllerSettings.INVERT));
-        painter.skin = Skins.load(getContext(), p.getString(own(p, "skin"), ""));   // "": the default look; a skin that cannot be read draws as none
+        String skinNow = p.getString(own(p, "skin"), "");
+        if (!skinNow.equals(skinRead)) {
+            skinRead = skinNow;
+            painter.skin = Skins.load(getContext(), skinNow);   // "": the default look; a skin that cannot be read draws as none
+        }
     }
+    private String skinRead;
 
     /** The pref this view reads a setting from: in a game its own (the game page's On-screen controller, the quick menu) when it has one, else every game's */
     private String own(SharedPreferences p, String key) { return ControllerSettings.own(p.getAll().keySet(), key, titleId); }

@@ -211,13 +211,12 @@ final class Lsfg {
                 g.addView(b);
                 if (pickVal == choice(c, titleId)) b.setChecked(true);
                 b.setOnClickListener(v -> {
-                    if (g.getCheckedRadioButtonId() != btnId) g.check(btnId);
+                    g.check(btnId);
                     choice(c, titleId, pickVal);
                     vis.run();
                     apply.run();
                 });
             }
-            g.setOnCheckedChangeListener((gr, id) -> { if (id >= 3400 && id - 3400 < o.length) { choice(c, titleId, o[id - 3400]); vis.run(); apply.run(); } });
             box.addView(g);
             if (titleId != null) { TextView own = new TextView(c); own.setText("The generator is kept for this game. The other choices count for every game."); own.setTextSize(12); box.addView(own); }
         }
