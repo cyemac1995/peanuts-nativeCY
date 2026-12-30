@@ -26,13 +26,15 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.15f;
+    static final float SWIPE_SCALE = 0.26f;
+    /** Circular deadzone floor (13%) + inverse-square curve so slow and fast swipes turn the same angle */
+    static final float SWIPE_DEADZONE = 0.13f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
     static final long SWIPE_MIN_MS = 4;
     /** Swipe: no movement for this long and the stick is back at its centre */
-    static final long SWIPE_REST_MS = 60;
+    static final long SWIPE_REST_MS = 18;
     private StickFloat() {}
 
     /** The host's own hit test (input_map.c hit()): the control nearest in its radii within its grab (BUTTON_GRAB for a button, 1.3 for the D-pad, 1.4 for a stick), or -1, the
@@ -74,8 +76,15 @@ final class StickFloat {
      *  in a 60 Hz frame at that speed / (SWIPE_SCALE × r), r the stick's radius. By speed, not by event: a 120 Hz screen gives events half as long, and one that comes
      *  late (a busy UI thread) holds more movement, and the tilt is the same. After a rest the time counts from when the stick went back to its centre */
     static float[] swipe(float dx, float dy, long ms, float r, float sens) {
-        float k = sens * SWIPE_FRAME_MS / (Math.max(SWIPE_MIN_MS, Math.min(ms, SWIPE_REST_MS)) * SWIPE_SCALE * r), sx = dx * k, sy = -dy * k, m = (float) Math.hypot(sx, sy);
-        return m > 1 ? new float[] {sx / m, sy / m} : new float[] {sx, sy};
+        float dist = (float) Math.hypot(dx, dy);
+        if (dist < 0.5f) return new float[] {0f, 0f};
+        float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
+        float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
+        float raw = Math.min(1f, dist * k);
+        float curved = (float) Math.pow(raw, 0.62);
+        float out = Math.min(1f, SWIPE_DEADZONE + (1f - SWIPE_DEADZONE) * curved);
+        float nx = dx / dist, ny = -dy / dist;
+        return new float[] {nx * out, ny * out};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
