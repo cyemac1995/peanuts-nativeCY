@@ -371,37 +371,43 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private long gyroLastT;
     // Multi-pointer button-drag 1:1 gyro aim (allows holding ZL + ZR together and swiping with either finger)
     private final java.util.HashMap<Integer, float[]> btnGyroPtrs = new java.util.HashMap<>();
-    // 1:1 distance-consistent residual pixel accumulator for Right-Stick Swipe
-    private float rSwipeRemX, rSwipeRemY;
+    // Smooth, distance-consistent Right-Stick Swipe accumulator (eliminates staircase jitter)
+    private float rSwipeRemX, rSwipeRemY, rSwipeSmoothX, rSwipeSmoothY;
     private final Runnable rSwipeTick = this::stepRightSwipe;
     private void stopRightSwipe() {
         removeCallbacks(rSwipeTick);
-        rSwipeRemX = rSwipeRemY = 0f;
+        rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
     }
     private void stepRightSwipe() {
         removeCallbacks(rSwipeTick);
         int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
-        if (w <= 0 || h <= 0 || floatId[1] < 0 || waitT[1] >= 0) { rSwipeRemX = rSwipeRemY = 0f; return; }
+        if (w <= 0 || h <= 0 || floatId[1] < 0 || waitT[1] >= 0) {
+            rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
+            return;
+        }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        if (rem < 0.75f) {
-            rSwipeRemX = rSwipeRemY = 0f;
+        float maxStep = 14f * Math.max(0.25f, swipeSens);
+        float take = Math.min(rem, maxStep);
+        float stepX = rem > 0.001f ? (rSwipeRemX / rem) * take : 0f;
+        float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
+        rSwipeRemX -= stepX;
+        rSwipeRemY -= stepY;
+        // Blend step into a smooth 125Hz velocity filter so micro-swipes glide without staircase pulses
+        rSwipeSmoothX = rSwipeSmoothX * 0.45f + stepX * 0.55f;
+        rSwipeSmoothY = rSwipeSmoothY * 0.45f + stepY * 0.55f;
+        if (rem < 0.2f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.25f) {
+            rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
             return;
         }
-        // Cap max pixels consumed per 16ms frame so fast flicks and slow drags hold the same turn rate and rotate the same angle
-        float maxStep = 22f * Math.max(0.25f, swipeSens);
-        float take = Math.min(rem, maxStep);
-        float stepX = (rSwipeRemX / rem) * take, stepY = (rSwipeRemY / rem) * take;
-        rSwipeRemX -= stepX;
-        rSwipeRemY -= stepY;
         float rad = Math.max(1f, floatR[1]);
-        float[] v = StickFloat.swipe(stepX, stepY, 16L, rad, swipeSens);
+        float[] v = StickFloat.swipe(rSwipeSmoothX, rSwipeSmoothY, 8L, rad, swipeSens);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
         if (tried != null) poll();
-        postDelayed(rSwipeTick, 16L);
+        postDelayed(rSwipeTick, 8L);
     }
     // Auto-ADS on ZR (presses ZL first, waits autoAdsDelayMs, then fires ZR; fires instantly if ZL is already held manually)
     private boolean autoAdsZr;
@@ -1498,10 +1504,11 @@ void releaseTimed() {
                     y = waitY[s] + floatDy[s];
                 } else {
                     float dx = x - swX[s], dy = y - swY[s];
+                    boolean idle = rSwipeRemX == 0f && rSwipeRemY == 0f && rSwipeSmoothX == 0f && rSwipeSmoothY == 0f;
                     swX[s] = x; swY[s] = y; swT[s] = t;
                     rSwipeRemX += dx;
                     rSwipeRemY += dy;
-                    stepRightSwipe();
+                    if (idle) stepRightSwipe();
                     return;
                 }
             } else { x += floatDx[s]; y += floatDy[s]; }

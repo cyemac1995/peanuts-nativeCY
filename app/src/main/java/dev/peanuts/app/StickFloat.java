@@ -27,8 +27,8 @@ final class StickFloat {
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
     static final float SWIPE_SCALE = 0.26f;
-    /** Circular deadzone floor (13%) + inverse-square curve so slow and fast swipes turn the same angle */
-    static final float SWIPE_DEADZONE = 0.13f;
+    /** Smooth 6% circular deadzone floor so slow 360-degree pans glide without staircase jitter */
+    static final float SWIPE_DEADZONE = 0.06f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
