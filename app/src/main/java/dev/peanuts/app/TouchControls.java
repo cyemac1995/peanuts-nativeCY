@@ -347,8 +347,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private final int[] smode = new int[2];   // each stick's mode on this screen (StickFloat.FIXED ...), from its layout
     private String sticksRead = "";   // Settings' Left stick / Right stick as the last layout used them (a screen without a layout)
     static final String DEFAULT_GYRO_BTNS = "zr,zl";
-    static final String[] GYRO_BTN_IDS = {"zr", "zl", "r", "l", "a", "b", "x", "y", "r3", "l3", "plus", "minus"};
-    static final String[] GYRO_BTN_NAMES = {"ZR", "ZL", "R", "L", "A", "B", "X", "Y", "R3", "L3", "+", "−"};
+    static final String[] GYRO_BTN_IDS = {"zr", "zl"};
+    static final String[] GYRO_BTN_NAMES = {"ZR", "ZL"};
     static java.util.Set<String> parseGyroButtons(String raw) {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         if (raw == null || raw.trim().isEmpty()) return out;
@@ -464,6 +464,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (zlPtrId < 0) Native.touch2(MotionEvent.ACTION_POINTER_UP, 28, TIMED_X - 2 * 8, 0.5f, 0);
         }
         zrAutoPtrId = -1;
+        zrBtnIdx = -1;
         autoAdsFiring = false;
     }
 
@@ -1775,7 +1776,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb, ControlsDoc.CROSS.equals(list.get(src[i]).style), padArm[i], padWide[i], padTall[i]);
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
-            else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
+            else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || zrBtnIdx == i || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
         }
         if (leftAutoRun && autoRunShown && !editing) {
             painter.opacity = opacity;
