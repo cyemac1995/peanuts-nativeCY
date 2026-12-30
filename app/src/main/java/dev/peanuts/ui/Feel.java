@@ -106,15 +106,9 @@ public final class Feel {
         return null;
     }
 
-    private static boolean highRefresh(Context c) {
-        Activity a = activity(c);
-        android.view.Display d = a != null ? a.getDisplay() : null;
-        return d != null && d.getMode() != null && d.getMode().getRefreshRate() >= 75f;
-    }
-
-    /** A page was opened under root: what shows of its column from child first on enters (Motion.enterPage). Skipped at 60Hz to prevent stagger flicker */
+    /** A page was opened under root: what shows of its column from child first on enters (Motion.enterPage). Not for a page built again after a choice */
     public static void page(View root, int first) {
-        if (!ready(root.getContext()) || !highRefresh(root.getContext())) return;
+        if (!ready(root.getContext())) return;
         ViewGroup c = column(root);
         if (c != null) Motion.enterPage(c, first);
     }
@@ -139,7 +133,6 @@ public final class Feel {
             CharSequence label = v instanceof TextView ? ((TextView) v).getText() : null;
             Activity a = activity(v.getContext());
             l.onClick(v);
-            if (!highRefresh(v.getContext())) return;
             View now = a == null || label == null ? null : selected(a.findViewById(android.R.id.content), v, label.toString());
             if (now == null || !(now.getParent() instanceof ViewGroup) || !(now.getParent().getParent() instanceof ViewGroup)) return;
             ViewGroup rail = (ViewGroup) now.getParent(), body = (ViewGroup) rail.getParent();
