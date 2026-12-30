@@ -374,7 +374,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     // Auto-ADS on ZR (presses ZL first, waits autoAdsDelayMs, then fires ZR; fires instantly if ZL is already held manually)
     private boolean autoAdsZr;
     private int autoAdsDelayMs = 220;
-    private int zlPtrId = -1, zrAutoPtrId = -1, zrBtnIdx = -1;
+    private int zlPtrId = -1, zrAutoPtrId = -1, zrBtnIdx = -1, zrBtnPtrId = -1;
     private boolean autoAdsFiring;
     private final Runnable autoAdsFireTask = this::fireAutoAds;
     private void fireAutoAds() {
@@ -465,7 +465,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         }
         zrAutoPtrId = -1;
         zrBtnIdx = -1;
+        zrBtnPtrId = -1;
         autoAdsFiring = false;
+        invalidate();
     }
 
     private int gyroButtonAt(float x, float y) {
@@ -1563,6 +1565,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     if ("zl".equalsIgnoreCase(bId)) zlPtrId = id;
                     if ("zr".equalsIgnoreCase(bId)) {
                         zrBtnIdx = hitBtn;
+                        zrBtnPtrId = id;
                         pressed[hitBtn]++;
                         invalidate();
                     }
@@ -1674,7 +1677,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
-                btnGyroPtrs.clear(); zlPtrId = -1; zrBtnIdx = -1; clearAutoAds(); clearAutoRun();
+                btnGyroPtrs.clear(); zlPtrId = -1; zrBtnIdx = -1; zrBtnPtrId = -1; clearAutoAds(); clearAutoRun();
                 gyroPtrId = -1; dropped.clear(); ownPtr.clear(); Arrays.fill(held, false); stopTimed();
                 toggleId = -1;
                 removeCallbacks(longPress);
