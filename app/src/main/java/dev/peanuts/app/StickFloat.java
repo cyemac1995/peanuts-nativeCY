@@ -26,9 +26,9 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.26f;
-    /** Smooth 6% circular deadzone floor so slow 360-degree pans glide without staircase jitter */
-    static final float SWIPE_DEADZONE = 0.06f;
+    static final float SWIPE_SCALE = 0.30f;
+    /** 15.5% circular deadzone floor (clears Switch ~15% analog deadzones so slow micro-swipes never stall) */
+    static final float SWIPE_DEADZONE = 0.155f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -76,14 +76,16 @@ final class StickFloat {
      *  in a 60 Hz frame at that speed / (SWIPE_SCALE × r), r the stick's radius. By speed, not by event: a 120 Hz screen gives events half as long, and one that comes
      *  late (a busy UI thread) holds more movement, and the tilt is the same. After a rest the time counts from when the stick went back to its centre */
     static float[] swipe(float dx, float dy, long ms, float r, float sens) {
-        float dist = (float) Math.hypot(dx, dy);
-        if (dist < 0.5f) return new float[] {0f, 0f};
+        // Boost vertical pitch by 1.45x to match horizontal yaw speed in Switch shooters
+        float ady = dy * 1.45f;
+        float dist = (float) Math.hypot(dx, ady);
+        if (dist < 0.15f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
-        float curved = (float) Math.pow(raw, 0.62);
-        float out = Math.min(1f, SWIPE_DEADZONE + (1f - SWIPE_DEADZONE) * curved);
-        float nx = dx / dist, ny = -dy / dist;
+        float curved = (float) Math.pow(raw, 0.85);
+        float out = Math.min(0.94f, SWIPE_DEADZONE + (0.94f - SWIPE_DEADZONE) * curved);
+        float nx = dx / dist, ny = -ady / dist;
         return new float[] {nx * out, ny * out};
     }
 
