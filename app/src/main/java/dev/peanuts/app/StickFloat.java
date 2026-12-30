@@ -27,8 +27,8 @@ final class StickFloat {
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
     static final float SWIPE_SCALE = 0.30f;
-    /** 15.5% circular deadzone floor (clears Switch ~15% analog deadzones so slow micro-swipes never stall) */
-    static final float SWIPE_DEADZONE = 0.155f;
+    /** 20% radial deadzone floor (clears Borderlands 3 / UE4 ~18-20% inner deadzone so slow swipes never chop) */
+    static final float SWIPE_DEADZONE = 0.20f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -79,14 +79,16 @@ final class StickFloat {
         // Boost vertical pitch by 1.45x to match horizontal yaw speed in Switch shooters
         float ady = dy * 1.45f;
         float dist = (float) Math.hypot(dx, ady);
-        if (dist < 0.15f) return new float[] {0f, 0f};
+        if (dist < 0.05f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float curved = (float) Math.pow(raw, 0.85);
-        float out = Math.min(0.94f, SWIPE_DEADZONE + (0.94f - SWIPE_DEADZONE) * curved);
         float nx = dx / dist, ny = -ady / dist;
-        return new float[] {nx * out, ny * out};
+        // Squircle diagonal compensation: boosts 45-degree diagonals (+28%) so X/Y axes don't lose speed vs. pure horizontal/vertical
+        float diagBoost = 1f + 0.28f * (2f * Math.abs(nx) * Math.abs(ny));
+        float out = Math.min(0.96f, (SWIPE_DEADZONE + (0.94f - SWIPE_DEADZONE) * curved) * diagBoost);
+        return new float[] {Math.max(-1f, Math.min(1f, nx * out)), Math.max(-1f, Math.min(1f, ny * out))};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {

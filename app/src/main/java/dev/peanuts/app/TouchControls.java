@@ -392,10 +392,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        // Blend step into a smooth 125Hz velocity filter so slow micro-swipes glide continuously without chopping
-        rSwipeSmoothX = rSwipeSmoothX * 0.50f + stepX * 0.50f;
-        rSwipeSmoothY = rSwipeSmoothY * 0.50f + stepY * 0.50f;
-        if (rem < 0.15f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.15f) {
+        // Blend step into a smooth 125Hz velocity filter and bridge 1px digitizer gaps so micro-swipes never stutter
+        rSwipeSmoothX = rSwipeSmoothX * 0.62f + stepX * 0.38f;
+        rSwipeSmoothY = rSwipeSmoothY * 0.62f + stepY * 0.38f;
+        if (rem < 0.05f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.06f) {
             rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
