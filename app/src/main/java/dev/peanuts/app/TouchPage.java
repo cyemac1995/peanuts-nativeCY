@@ -185,7 +185,7 @@ public final class TouchPage extends Activity {
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
 
-        LinearLayout fpsFeatures = card(content, "Additional touch control features for FPS games");
+        LinearLayout fpsFeatures = card(content, "Shooter");
         PUi.Setting autoRunRow = toggle("controller", "Floating auto-run button", "Sliding your thumb up to the sprint arrow above the left stick triggers sprint while held", "left_autorun", false);
         fpsFeatures.addView(autoRunRow.view);
 
@@ -245,7 +245,7 @@ public final class TouchPage extends Activity {
         fpsFeatures.addView(gyroBtnsRow.view);
 
         PUi.Setting autoAdsRow = toggle("controller", "Auto-ADS on ZR", "Pressing ZR automatically aims down sights (ZL) before firing; fires instantly if ZL is already held", "auto_ads_zr", false);
-        View autoAdsDelayView = slider("motion", "Auto-ADS fire delay (ms)", "auto_ads_ms", 2.2f, 50, 500);
+        View autoAdsDelayView = slider("motion", "Auto-ADS fire delay", "auto_ads_ms", 2.2f, 50, 500, " ms");
         Runnable syncAutoAdsUi = () -> {
             boolean adsOn = autoAdsRow.toggle.isChecked();
             autoAdsDelayView.setEnabled(adsOn);
@@ -431,7 +431,8 @@ public final class TouchPage extends Activity {
     }
 
     /** A row with a slider under it, lo to hi % in steps of 5, kept in the float pref key at once (a fraction) */
-    private View slider(String icon, String title, String key, float dflt, int lo, int hi) {
+    private View slider(String icon, String title, String key, float dflt, int lo, int hi) { return slider(icon, title, key, dflt, lo, hi, " %"); }
+    private View slider(String icon, String title, String key, float dflt, int lo, int hi, String unit) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         PUi.Setting s = row(icon, title, null, null);
@@ -441,7 +442,7 @@ public final class TouchPage extends Activity {
         sb.setMax((hi - lo) / SLIDER_STEP);
         sb.setProgress(Math.round((prefs().getFloat(r(key), dflt) * 100 - lo) / SLIDER_STEP));
         sb.setContentDescription(title);
-        Runnable value = () -> s.value((lo + sb.getProgress() * SLIDER_STEP) + " %");
+        Runnable value = () -> s.value((lo + sb.getProgress() * SLIDER_STEP) + unit);
         value.run();
         sliders.add(() -> sb.setProgress(Math.round((prefs().getFloat(r(key), dflt) * 100 - lo) / SLIDER_STEP)));
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
