@@ -186,6 +186,11 @@ public final class SettingsPage {
         if (atHub && !wide && pane != null && pane.isAttachedToWindow()) for (Runnable g : glances) g.run();   // not under Home: the cards are not on screen
     }
 
+    private static boolean highRefresh() {
+        android.view.Display d = owner != null ? owner.getDisplay() : null;
+        return d != null && d.getMode() != null && d.getMode().getRefreshRate() >= 75f;
+    }
+
     /** A tablet or an upright phone: the sections in the pane, where the section's page was */
     private static void showHub(boolean animate) {
         if (hubPage == null || pane == null) return;
@@ -198,7 +203,7 @@ public final class SettingsPage {
         }
         if (pane.getParent() instanceof ScrollView) ((ScrollView) pane.getParent()).scrollTo(0, 0);
         for (Runnable g : glances) g.run();   // a phone's cards: what a section's page changed in place
-        if (animate) Motion.enterPage(hubPage, 1);
+        if (animate && highRefresh()) Motion.enterPage(hubPage, 1);
         explained = null;
         if (owner != null) BottomScreen.explain(owner, null);
         if (animate && !pane.isInTouchMode()) pane.post(() -> {   // a controller: on the tile of the section it came from
@@ -708,7 +713,7 @@ public final class SettingsPage {
         }
         for (View e : entries) style(e, e.getTag() instanceof Entry && key.equals(((Entry) e.getTag()).key));
         if (changed && pane.getParent() instanceof ScrollView) ((ScrollView) pane.getParent()).scrollTo(0, 0);
-        if (animate) Motion.enterPage(page, 1);
+        if (animate && highRefresh()) Motion.enterPage(page, 1);
         if (changed) explainSection(key);
         dev.peanuts.ctl.Ctl.screen();
     }
