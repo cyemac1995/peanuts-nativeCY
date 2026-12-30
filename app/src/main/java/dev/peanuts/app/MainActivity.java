@@ -79,7 +79,6 @@ public final class MainActivity extends Activity {
         });
         dev.peanuts.ui.BottomScreen.onPop(this, () -> { long n = Prefs.addBananaPopped(this); if (poppedText != null) poppedText.setText(poppedLine(n)); });   // a peanut popped on the bottom screen counts as these do (dev.peanuts.ui.BottomPanel; its own tick)
         setContentView(frame);
-        lockLauncherRefresh();
         PadFocus.watch(getWindow());   // a controller: the focus frame (PadFocus)
         build();
         if (!onHome()) dev.peanuts.ui.PagePlace.restore(saved, pageScroll());   // made again (a fold, dark mode, Android ended the process): the page where it was (dev.peanuts.ui.PagePlace)
@@ -624,35 +623,11 @@ public final class MainActivity extends Activity {
     }
 
     private void onResumeViews() {
-        lockLauncherRefresh();
         if (gameBox != null) dev.peanuts.ui.Library.accessNeeded(this, !Environment.isExternalStorageManager() && listNeedsAccess());   // Home: "Allow file access" over its tabs (Library.accessRow)
         awake();   // back on Home: the background moves again (dev.peanuts.ui.Ambient)
         bananas.setRunning(true);
         refreshSettings();
         dev.peanuts.ui.SettingsPage.glancesNow();   // a phone's cards say what they are set to again (a controller paired in Android's settings meanwhile)
-    }
-
-    /** Pin the launcher window to the 60Hz display mode when running at 60Hz so HyperOS LTPO stops flickering 60Hz <-> 120Hz on touch */
-    private void lockLauncherRefresh() {
-        android.view.Display d = getDisplay();
-        if (d == null) return;
-        android.view.Display.Mode cur = d.getMode();
-        if (cur == null) return;
-        int targetModeId = cur.getModeId();
-        if (cur.getRefreshRate() < 75f) {
-            for (android.view.Display.Mode m : d.getSupportedModes()) {
-                if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
-                        && Math.abs(m.getRefreshRate() - 60f) < 5f) {
-                    targetModeId = m.getModeId();
-                    break;
-                }
-            }
-        }
-        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-        if (lp.preferredDisplayModeId != targetModeId) {
-            lp.preferredDisplayModeId = targetModeId;
-            getWindow().setAttributes(lp);
-        }
     }
 
     /** The bananas stop while the screen is covered (a game, the self-test, settings) or off */
