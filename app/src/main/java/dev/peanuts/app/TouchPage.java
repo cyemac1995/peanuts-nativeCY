@@ -181,11 +181,14 @@ public final class TouchPage extends Activity {
         View rightStickView = stickRow(true);
         feel.addView(stickRow(false));
         feel.addView(rightStickView);
-        PUi.Setting autoRunRow = toggle("controller", "Floating auto-run button", "Sliding your thumb up to the sprint arrow above the left stick triggers sprint while held", "left_autorun", false);
-        feel.addView(autoRunRow.view);
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
+
+        LinearLayout fpsFeatures = card(content, "Additional touch control features for FPS games");
+        PUi.Setting autoRunRow = toggle("controller", "Floating auto-run button", "Sliding your thumb up to the sprint arrow above the left stick triggers sprint while held", "left_autorun", false);
+        fpsFeatures.addView(autoRunRow.view);
+
         PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", initialTgyro);
         PUi.Setting gyroBtnsRow = row("buttons", "Swipe-to-aim buttons", TouchControls.gyroButtonsLabel(prefs().getString(r("touch_gyro_btns"), TouchControls.DEFAULT_GYRO_BTNS)), null).chevron(this);
         gyroBtnsRow.view.setOnClickListener(v -> {
@@ -238,8 +241,8 @@ public final class TouchPage extends Activity {
             preview.reload();
         });
         syncRightStickState.run();
-        feel.addView(tgyroRow.view);
-        feel.addView(gyroBtnsRow.view);
+        fpsFeatures.addView(tgyroRow.view);
+        fpsFeatures.addView(gyroBtnsRow.view);
 
         PUi.Setting autoAdsRow = toggle("controller", "Auto-ADS on ZR", "Pressing ZR automatically aims down sights (ZL) before firing; fires instantly if ZL is already held", "auto_ads_zr", false);
         View autoAdsDelayView = slider("motion", "Auto-ADS fire delay (ms)", "auto_ads_ms", 2.2f, 50, 500);
@@ -254,9 +257,8 @@ public final class TouchPage extends Activity {
             preview.reload();
         });
         syncAutoAdsUi.run();
-        feel.addView(autoAdsRow.view);
-        feel.addView(autoAdsDelayView);
-
+        fpsFeatures.addView(autoAdsRow.view);
+        fpsFeatures.addView(autoAdsDelayView);
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
             LinearLayout reset = card(content, "This game");
             reset.addView(row("undo", "Use the settings for all games", "Removes what is set here for this game; its own layout stays", v -> PUi.confirmDanger(this, "Use the settings for all games?",
