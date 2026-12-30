@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     name: Build Peanuts Native APK
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
       - name: Checkout source
