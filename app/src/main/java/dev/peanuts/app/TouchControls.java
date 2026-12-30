@@ -386,15 +386,15 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             return;
         }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        float maxStep = 14f * Math.max(0.25f, swipeSens);
+        float maxStep = 24f * Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = rem > 0.001f ? (rSwipeRemX / rem) * take : 0f;
         float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        // Blend step into a smooth 125Hz velocity filter and bridge 1px digitizer gaps so micro-swipes never stutter
-        rSwipeSmoothX = rSwipeSmoothX * 0.62f + stepX * 0.38f;
-        rSwipeSmoothY = rSwipeSmoothY * 0.62f + stepY * 0.38f;
+        // Fast-attack 70/30 blend: responds immediately on frame 1 of slow CODM drags while still bridging 1px digitizer gaps
+        rSwipeSmoothX = rSwipeSmoothX * 0.30f + stepX * 0.70f;
+        rSwipeSmoothY = rSwipeSmoothY * 0.30f + stepY * 0.70f;
         if (rem < 0.05f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.06f) {
             rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);

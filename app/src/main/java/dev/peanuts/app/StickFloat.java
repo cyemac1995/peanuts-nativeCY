@@ -26,9 +26,9 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.30f;
-    /** 20% radial deadzone floor (clears Borderlands 3 / UE4 ~18-20% inner deadzone so slow swipes never chop) */
-    static final float SWIPE_DEADZONE = 0.20f;
+    static final float SWIPE_SCALE = 0.16f;
+    /** 16% radial deadzone floor (clears Switch ~15% inner deadzone immediately on 1px slow drags) */
+    static final float SWIPE_DEADZONE = 0.16f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -82,12 +82,11 @@ final class StickFloat {
         if (dist < 0.05f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
+        // Purely linear response (no acceleration curve) capped at 0.84f (below game turn-boost spikes) so slow, fast, and fastest swipes turn the exact same angle
         float raw = Math.min(1f, dist * k);
-        float curved = (float) Math.pow(raw, 0.85);
         float nx = dx / dist, ny = -ady / dist;
-        // Squircle diagonal compensation: boosts 45-degree diagonals (+28%) so X/Y axes don't lose speed vs. pure horizontal/vertical
         float diagBoost = 1f + 0.28f * (2f * Math.abs(nx) * Math.abs(ny));
-        float out = Math.min(0.96f, (SWIPE_DEADZONE + (0.94f - SWIPE_DEADZONE) * curved) * diagBoost);
+        float out = Math.min(0.84f, (SWIPE_DEADZONE + (0.84f - SWIPE_DEADZONE) * raw) * diagBoost);
         return new float[] {Math.max(-1f, Math.min(1f, nx * out)), Math.max(-1f, Math.min(1f, ny * out))};
     }
 
