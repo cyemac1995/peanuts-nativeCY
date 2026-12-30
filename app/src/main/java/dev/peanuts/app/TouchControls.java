@@ -371,26 +371,22 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private long gyroLastT;
     // Multi-pointer button-drag 1:1 gyro aim (allows holding ZL + ZR together and swiping with either finger)
     private final java.util.HashMap<Integer, float[]> btnGyroPtrs = new java.util.HashMap<>();
-    // Automatic Right-Stick Swipe fallback when touchGyro is ON but the game is not polling SixAxis (e.g., vehicles / non-gyro menus)
-    private static final int GYRO_STICK_ID = 31;
-    private boolean gyroStickActive;
-    private float gyroStickBaseX, gyroStickBaseY, gyroStickR;
+    // 1:1 distance-consistent residual pixel accumulator for Right-Stick Swipe
     private float rSwipeRemX, rSwipeRemY;
-    private boolean rSwipeFromFallback;
     private final Runnable rSwipeTick = this::stepRightSwipe;
+    private void stopRightSwipe() {
+        removeCallbacks(rSwipeTick);
+        rSwipeRemX = rSwipeRemY = 0f;
+    }
     private void stepRightSwipe() {
         removeCallbacks(rSwipeTick);
         int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
-        if (w <= 0 || h <= 0) { rSwipeRemX = rSwipeRemY = 0f; return; }
+        if (w <= 0 || h <= 0 || floatId[1] < 0 || waitT[1] >= 0) { rSwipeRemX = rSwipeRemY = 0f; return; }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
         if (rem < 0.75f) {
             rSwipeRemX = rSwipeRemY = 0f;
-            if (rSwipeFromFallback && gyroStickActive && input) {
-                Native.touch2(MotionEvent.ACTION_MOVE, GYRO_STICK_ID, gyroStickBaseX / w, gyroStickBaseY / h, 0);
-            } else if (!rSwipeFromFallback && floatId[1] >= 0 && waitT[1] < 0) {
-                give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
-                if (tried != null) poll();
-            }
+            give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
+            if (tried != null) poll();
             return;
         }
         // Cap max pixels consumed per 16ms frame so fast flicks and slow drags hold the same turn rate and rotate the same angle
@@ -399,44 +395,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float stepX = (rSwipeRemX / rem) * take, stepY = (rSwipeRemY / rem) * take;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        float rad = rSwipeFromFallback ? gyroStickR : Math.max(1f, floatR[1]);
+        float rad = Math.max(1f, floatR[1]);
         float[] v = StickFloat.swipe(stepX, stepY, 16L, rad, swipeSens);
-        if (rSwipeFromFallback && gyroStickActive && input) {
-            float tx = gyroStickBaseX + v[0] * 0.8f * rad;
-            float ty = gyroStickBaseY - v[1] * 0.8f * rad;
-            Native.touch2(MotionEvent.ACTION_MOVE, GYRO_STICK_ID, tx / w, ty / h, 0);
-        } else if (!rSwipeFromFallback && floatId[1] >= 0 && waitT[1] < 0) {
-            float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
-            float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
-            give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
-            if (tried != null) poll();
-        }
+        float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
+        float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
+        give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
+        if (tried != null) poll();
         postDelayed(rSwipeTick, 16L);
-    }
-    private void stopGyroStick() {
-        removeCallbacks(rSwipeTick);
-        rSwipeRemX = rSwipeRemY = 0f;
-        if (gyroStickActive && input) {
-            Native.touch2(MotionEvent.ACTION_POINTER_UP, GYRO_STICK_ID, gyroStickBaseX / Math.max(1f, (float) getWidth()), gyroStickBaseY / Math.max(1f, (float) getHeight()), 0);
-        }
-        gyroStickActive = false;
-    }
-    private void feedRightSwipe(float dx, float dy, long dtMs) {
-        if (!host || !input) return;
-        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
-        if (!gyroStickActive) {
-            float rx = w * 0.75f, ry = h * 0.75f, rr = 48f * unit();
-            for (int i = 0; i < nHost; i++) if (kind[i] == STICK && stick[i] == 1) { rx = cx[i]; ry = cy[i]; rr = Math.max(1f, r[i]); break; }
-            gyroStickBaseX = rx - PARK * w;
-            gyroStickBaseY = ry;
-            gyroStickR = rr;
-            gyroStickActive = true;
-            Native.touch2(MotionEvent.ACTION_POINTER_DOWN, GYRO_STICK_ID, gyroStickBaseX / w, gyroStickBaseY / h, 0);
-        }
-        rSwipeFromFallback = true;
-        rSwipeRemX += dx;
-        rSwipeRemY += dy;
-        stepRightSwipe();
     }
     // Auto-ADS on ZR (presses ZL first, waits autoAdsDelayMs, then fires ZR; fires instantly if ZL is already held manually)
     private boolean autoAdsZr;
@@ -482,9 +447,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         apply();
     }
 
- private void apply() {
-     stopTimed();
-     stopGyroStick();
+private void apply() {
+      stopTimed();
+      stopRightSwipe();
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
         if (host) Native.touchGyroActive(touchGyro && active());
         scheduleHide();
@@ -564,10 +529,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     }
 
     /** The game menu or a dialog opens, or the game leaves the screen: no turbo, macro or toggle goes on behind it */
- void releaseTimed() {
-        clearAutoAds();
-        clearAutoRun();
-        stopGyroStick();
+void releaseTimed() {
+      clearAutoAds();
+      clearAutoRun();
+      stopRightSwipe();
         if (timed.next() < 0 && !timed.toggled()) { invalidate(); return; }
         stopTimed();
         scheduleHide();
@@ -709,28 +674,14 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         tr = 10 * u; tx = w / 2f; ty = m + tr;   // small and faint (onDraw); its touch area is larger (onToggle)
         if (leftAutoRun) timedBits |= (1L << 4);   // reserve parked L3 sprint button for floating auto-run lock
         if (autoAdsZr) timedBits |= (1L << 8) | (1L << 9);   // reserve parked ZL and ZR for Auto-ADS on ZR
-        boolean needFallbackStickR = false;
-        if (touchGyro && !editing) {
-            boolean hasStickR = false;
-            for (int i = 0; i < nHost; i++) if (kind[i] == STICK && stick[i] == 1) { hasStickR = true; break; }
-            needFallbackStickR = !hasStickR;
-        }
-        int extraStick = needFallbackStickR ? 1 : 0;
         // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (input_map.c)
-        while (nHost + extraStick + Long.bitCount(timedBits) > MAX) timedBits &= ~Long.highestOneBit(timedBits);   // a file can ask for more than the editor lets a screen have
-        float[] f = new float[(nHost + extraStick + Long.bitCount(timedBits)) * 6];
+        while (nHost + Long.bitCount(timedBits) > MAX) timedBits &= ~Long.highestOneBit(timedBits);   // a file can ask for more than the editor lets a screen have
+        float[] f = new float[(nHost + Long.bitCount(timedBits)) * 6];
         for (int i = 0; i < nHost; i++) {
-            boolean parkStick = kind[i] == STICK && (smode[stick[i]] != StickFloat.FIXED || (stick[i] == 1 && touchGyro && !editing));
             f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];
-            f[6 * i + 3] = cx[i] / w - (parkStick ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;
+            f[6 * i + 3] = cx[i] / w - (kind[i] == STICK && smode[stick[i]] != StickFloat.FIXED ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;
         }
-        if (needFallbackStickR) {
-            int i = nHost;
-            f[6 * i] = STICK; f[6 * i + 1] = 0; f[6 * i + 2] = 1;
-            f[6 * i + 3] = 0.75f - PARK; f[6 * i + 4] = 0.75f; f[6 * i + 5] = (48f * u) / h;
-        }
-        int nTimedBase = nHost + extraStick;
-        for (int k = 0, i = nTimedBase; k < ControlsDoc.PRESS.length; k++) {   // the timed buttons' Switch buttons, parked
+        for (int k = 0, i = nHost; k < ControlsDoc.PRESS.length; k++) {   // the timed buttons' Switch buttons, parked
             if ((timedBits >> k & 1) == 0) continue;
             f[6 * i] = BUTTON; f[6 * i + 1] = 1 << k; f[6 * i + 3] = TIMED_X - 2 * k; f[6 * i + 4] = 0.5f; f[6 * i + 5] = 0.05f;
             i++;
@@ -1542,14 +1493,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (smode[s] == StickFloat.SWIPE) {   // 1:1 mouse-like residual pixel accumulator for Right-Stick Swipe only
                 if (!up && x == swX[s] && y == swY[s]) return;
                 if (up) {
-                    removeCallbacks(rSwipeTick);
-                    rSwipeRemX = rSwipeRemY = 0f;
+                    stopRightSwipe();
                     x = waitX[s] + floatDx[s];
                     y = waitY[s] + floatDy[s];
                 } else {
                     float dx = x - swX[s], dy = y - swY[s];
                     swX[s] = x; swY[s] = y; swT[s] = t;
-                    rSwipeFromFallback = false;
                     rSwipeRemX += dx;
                     rSwipeRemY += dy;
                     stepRightSwipe();
@@ -1742,12 +1691,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 }
                 btnGyroPtrs.remove(id);
                 if (id == zlPtrId) zlPtrId = -1;
-                if (id == zrAutoPtrId) { clearAutoAds(); stopGyroStick(); scheduleHide(); return true; }
+                if (id == zrAutoPtrId) { clearAutoAds(); scheduleHide(); return true; }
                 if (leftAutoRun && id == floatId[0] && floatId[0] >= 0) {
                     clearAutoRun();
                     invalidate();
                 }
-                if (id == gyroPtrId) { gyroPtrId = -1; stopGyroStick(); scheduleHide(); return true; }
+                if (id == gyroPtrId) { gyroPtrId = -1; scheduleHide(); return true; }
                 if (dropped.remove(id)) { scheduleHide(); return true; }
                 Integer own = ownPtr.remove(id);
                 if (own != null) {
@@ -1766,7 +1715,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
-                btnGyroPtrs.clear(); zlPtrId = -1; zrBtnIdx = -1; clearAutoAds(); clearAutoRun(); stopGyroStick();
+                btnGyroPtrs.clear(); zlPtrId = -1; zrBtnIdx = -1; clearAutoAds(); clearAutoRun(); stopRightSwipe();
                 gyroPtrId = -1; dropped.clear(); ownPtr.clear(); Arrays.fill(held, false); stopTimed();
                 toggleId = -1;
                 removeCallbacks(longPress);
