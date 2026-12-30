@@ -162,9 +162,6 @@ public class Sheet extends AlertDialog.Builder {
         });
         Window w = d.getWindow();
         if (w != null) {
-            android.view.WindowManager.LayoutParams lp = w.getAttributes();
-            lp.setBlurBehindRadius(0);
-            w.setAttributes(lp);
             dev.peanuts.app.PadFocus.watch(w);
             if (Feel.pad(c)) w.getDecorView().post(() -> focus(d));   // once it shows
         }
