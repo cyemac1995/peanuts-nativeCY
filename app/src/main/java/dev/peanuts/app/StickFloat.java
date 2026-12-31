@@ -83,7 +83,7 @@ final class StickFloat {
         // Vertical ratio scales pitch and smoothly aligns all 360-degree angles with zero staircase clamping
         float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
-        if (dist < 0.02f) return new float[] {0f, 0f};
+        if (dist < 0.005f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);

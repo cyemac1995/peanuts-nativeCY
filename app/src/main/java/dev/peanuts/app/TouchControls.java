@@ -1533,7 +1533,7 @@ void releaseTimed() {
         for (int s = 0; s < 2; s++) if (floatId[s] == id) {   // a floating stick's pointer: to the host as if it came down on the stick's centre
             boolean up = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP;
             if (waitT[s] >= 0) {
-                float slop = smode[s] == StickFloat.SWIPE ? (3f * getResources().getDisplayMetrics().density) : ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                float slop = smode[s] == StickFloat.SWIPE ? (1.5f * getResources().getDisplayMetrics().density) : ViewConfiguration.get(getContext()).getScaledTouchSlop();
                 int st = StickFloat.settle(x - waitX[s], y - waitY[s], t - waitT[s], up, slop, ViewConfiguration.getLongPressTimeout());
                 if (st == StickFloat.WAIT) return;
                 long held = t - waitT[s];
