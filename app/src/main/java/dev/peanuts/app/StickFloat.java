@@ -88,14 +88,12 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Smooth radial curve + 0.18f active minor-axis floor (> 2 deg): prevents near-cardinal diagonals from snapping to X or Y
+        // Pure continuous 2D Cartesian (x, y) point mapping: zero axis zero-clamps or floor plateaus so sine waves & curves never snap to X/Y
         float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
         float squircle = maxAxis > 0.001f ? (1f + 0.28f * ((1f / maxAxis) - 1f)) : 1f;
         float mag = SWIPE_DEADZONE + (1f - SWIPE_DEADZONE) * raw;
         float out = Math.min(1f, mag * squircle);
-        float ax = Math.abs(nx) > 0.035f ? Math.copySign(Math.max(0.18f, Math.abs(nx * out)), nx) : 0f;
-        float ay = Math.abs(ny) > 0.035f ? Math.copySign(Math.max(0.18f, Math.abs(ny * out)), ny) : 0f;
-        return new float[] {Math.max(-1f, Math.min(1f, ax)), Math.max(-1f, Math.min(1f, ay))};
+        return new float[] {nx * out, ny * out};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
