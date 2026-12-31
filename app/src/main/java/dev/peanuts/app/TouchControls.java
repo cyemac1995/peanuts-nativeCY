@@ -419,8 +419,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Drain at StickFloat's exact linear saturation rate so fast flicks conserve full displacement without 1.00 lurching
-            float maxStep = (StickFloat.SWIPE_SCALE * physRef) / Math.max(0.25f, swipeSens);
+            // Execute swipe displacement immediately in-frame (no multi-frame post-swipe analog spinning)
+            float maxStep = 140f * Math.max(0.25f, swipeSens);
             take = Math.min(rem, maxStep);
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
@@ -436,10 +436,10 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-        } else if (rSwipeLastTake > 0.05f) {
-            // Smooth continuous 60Hz velocity glide (eliminates hard 1.00 -> 0.00 camera freezes between touch samples)
-            rSwipeLastTake *= 0.76f;
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.35f + take * 0.65f);
+        } else if (rSwipeLastTake > 0.35f) {
+            // Single-frame (16ms) anti-chop bridge: prevents stutter on slow pans without trailing analog spin on stop
+            rSwipeLastTake *= 0.40f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
