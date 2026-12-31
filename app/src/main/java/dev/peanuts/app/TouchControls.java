@@ -428,13 +428,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             rSwipeRemX -= stepX;
             rSwipeRemY -= stepY;
             float uX = stepX / take, uY = stepY / take;
-            if ((rSwipeVecX == 0f && rSwipeVecY == 0f) || (uX * rSwipeVecX + uY * rSwipeVecY) < 0.25f) {
+            if ((rSwipeVecX == 0f && rSwipeVecY == 0f) || (uX * rSwipeVecX + uY * rSwipeVecY) < -0.35f) {
                 rSwipeVecX = uX;
                 rSwipeVecY = uY;
             } else {
-                // 64ms direction filter at 125Hz (0.88/0.12): prevents alternating (1,0)+(0,1) pixels from oscillating on 30fps/60fps frames
-                rSwipeVecX = rSwipeVecX * 0.88f + uX * 0.12f;
-                rSwipeVecY = rSwipeVecY * 0.88f + uY * 0.12f;
+                // Merge orthogonal (1,0) + (0,1) pixel steps into a straight diagonal vector (only reset on >110 deg reversals)
+                rSwipeVecX = rSwipeVecX * 0.82f + uX * 0.18f;
+                rSwipeVecY = rSwipeVecY * 0.82f + uY * 0.18f;
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
