@@ -419,7 +419,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            float maxStep = 85f * Math.max(0.25f, swipeSens);
+            // Drain at StickFloat's exact linear saturation rate so fast flicks conserve full displacement without 1.00 lurching
+            float maxStep = (StickFloat.SWIPE_SCALE * physRef) / Math.max(0.25f, swipeSens);
             take = Math.min(rem, maxStep);
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
@@ -430,17 +431,15 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 rSwipeVecX = uX;
                 rSwipeVecY = uY;
             } else {
-                // 80ms direction memory at 125Hz (0.86/0.14): preserves shallow 10-80 deg diagonals across 1px steps
-                rSwipeVecX = rSwipeVecX * 0.86f + uX * 0.14f;
-                rSwipeVecY = rSwipeVecY * 0.86f + uY * 0.14f;
+                rSwipeVecX = rSwipeVecX * 0.72f + uX * 0.28f;
+                rSwipeVecY = rSwipeVecY * 0.72f + uY * 0.28f;
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.55f + take * 0.45f);
-            rSwipeHoldTicks = 3;   // bridge 3 x 8ms (24ms) between slow 1px samples so camera never pulses
-        } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.01f) {
-            rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.70f;
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
+        } else if (rSwipeLastTake > 0.05f) {
+            // Smooth continuous 60Hz velocity glide (eliminates hard 1.00 -> 0.00 camera freezes between touch samples)
+            rSwipeLastTake *= 0.76f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
@@ -448,12 +447,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (tried != null) poll();
             return;
         }
-        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 8L, physRef, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 16L, physRef, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
         if (tried != null) poll();
-        postDelayed(rSwipeTick, 8L);
+        postDelayed(rSwipeTick, 16L);
     }
     // Auto-ADS on ZR (presses ZL first, waits autoAdsDelayMs, then fires ZR; fires instantly if ZL is already held manually)
     private boolean autoAdsZr;

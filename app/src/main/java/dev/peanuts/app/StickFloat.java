@@ -26,8 +26,8 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.025f;
-    /** 14% smooth axial deadzone lift (clears game per-axis deadzones on shallow 360-degree diagonals with zero staircase steps) */
+    static final float SWIPE_SCALE = 0.14f;
+    /** 14% inverse axial deadzone floor (clears per-axis deadzones down to 0.0001 deg without 1.00 lurching) */
     static final float SWIPE_DEADZONE = 0.14f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
@@ -80,7 +80,7 @@ final class StickFloat {
     }
 
     static float[] swipe(float dx, float dy, long ms, float r, float sens, float vertRatio) {
-        // Vertical ratio scales pitch; smooth per-axis deadzone lift ensures shallow 360-degree diagonals never snap to cardinal axes
+        // Vertical ratio scales pitch; exact inverse-deadzone quarter-pie mapping preserves angle & speed down to 0.0001 degrees
         float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
         if (dist < 0.0001f) return new float[] {0f, 0f};
@@ -88,15 +88,12 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Continuous squircle + smooth linear per-axis axial deadzone lift [0.14..1.00] so minor diagonal axes clear UE4/Switch deadzones
-        float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
-        float squircle = maxAxis > 0.001f ? (1f + 0.30f * ((1f / maxAxis) - 1f)) : 1f;
-        float cx = Math.max(-1f, Math.min(1f, nx * raw * squircle));
-        float cy = Math.max(-1f, Math.min(1f, ny * raw * squircle));
+        // Exact inverse per-axis deadzone (D = 0.14f) down to 0.0001 deg (|n| > 1.7e-6f):
+        // Effective turn speed after game deadzone is (nx * raw, ny * raw) with 100% equal speed across all 360 degrees
         float floor = SWIPE_DEADZONE;
-        float ax = Math.abs(nx) > 0.03f ? Math.copySign(floor + (1f - floor) * Math.abs(cx), nx) : 0f;
-        float ay = Math.abs(ny) > 0.03f ? Math.copySign(floor + (1f - floor) * Math.abs(cy), ny) : 0f;
-        return new float[] {Math.max(-1f, Math.min(1f, ax)), Math.max(-1f, Math.min(1f, ay))};
+        float ax = Math.abs(nx) > 1.7e-6f ? Math.copySign(floor + (1f - floor) * Math.abs(nx) * raw, nx) : 0f;
+        float ay = Math.abs(ny) > 1.7e-6f ? Math.copySign(floor + (1f - floor) * Math.abs(ny) * raw, ny) : 0f;
+        return new float[] {ax, ay};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
