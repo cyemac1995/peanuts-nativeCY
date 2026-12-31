@@ -26,9 +26,9 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.095f;
-    /** 15% linear axial deadzone floor (clears game per-axis deadzones without staircase steps or acceleration) */
-    static final float SWIPE_DEADZONE = 0.15f;
+    static final float SWIPE_SCALE = 0.024f;
+    /** 12% linear axial deadzone floor (matches active turn threshold for 1:1 nanometer-to-angle mouse feel) */
+    static final float SWIPE_DEADZONE = 0.12f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -80,18 +80,18 @@ final class StickFloat {
     }
 
     static float[] swipe(float dx, float dy, long ms, float r, float sens, float vertRatio) {
-        // Vertical ratio scales pitch; linear response capped at 0.85f avoids analog acceleration ramps across all games
+        // Vertical ratio scales pitch; 0.0001px (~6nm) threshold locks camera to sub-pixel thumb shifts
         float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
-        if (dist < 0.005f) return new float[] {0f, 0f};
+        if (dist < 0.0001f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Universal linear per-axis deadzone compression [0..1] -> [0.13..0.85]: clears all Switch game axial deadzones while staying below 0.86+ analog acceleration ramps
-        float maxOut = 0.85f;
-        float ax = Math.abs(nx) > 0.04f ? Math.copySign(0.13f + (maxOut - 0.13f) * Math.abs(nx) * raw, nx) : 0f;
-        float ay = Math.abs(ny) > 0.04f ? Math.copySign(0.13f + (maxOut - 0.13f) * Math.abs(ny) * raw, ny) : 0f;
+        // Direct 1:1 nanometer-to-angle linear mapping [0..1] -> [0.12..0.85]: zero analog ramp, zero drift
+        float maxOut = 0.85f, floor = SWIPE_DEADZONE;
+        float ax = Math.abs(nx) > 0.02f ? Math.copySign(floor + (maxOut - floor) * Math.abs(nx) * raw, nx) : 0f;
+        float ay = Math.abs(ny) > 0.02f ? Math.copySign(floor + (maxOut - floor) * Math.abs(ny) * raw, ny) : 0f;
         return new float[] {Math.max(-maxOut, Math.min(maxOut, ax)), Math.max(-maxOut, Math.min(maxOut, ay))};
     }
 

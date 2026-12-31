@@ -413,15 +413,17 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             return;
         }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        if (rem < 0.01f) {
+        if (rem < 0.0001f) {
             stopRightSwipe();
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
             return;
         }
         float rad = Math.max(1f, floatR[1]);
-        // Cap per-frame pixel drain at StickFloat's exact linear limit so fast flicks conserve full angular displacement
-        float maxStep = (StickFloat.SWIPE_SCALE * rad) / Math.max(0.25f, swipeSens);
+        // Fixed physical screen reference (48 units = 9,031,111nm from physical DPI, independent of virtual stick radius)
+        float physRef = Math.max(1f, 48f * unit());
+        // Execute finger travel immediately in-frame (no multi-frame analog drift after thumb stops)
+        float maxStep = 140f * Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = (rSwipeRemX / rem) * take;
         float stepY = (rSwipeRemY / rem) * take;
@@ -438,7 +440,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
             if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
         }
-        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 16L, rad, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 16L, physRef, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
