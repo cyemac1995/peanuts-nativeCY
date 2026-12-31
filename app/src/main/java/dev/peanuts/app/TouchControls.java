@@ -432,18 +432,18 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 rSwipeVecX = uX;
                 rSwipeVecY = uY;
             } else {
-                // Merge orthogonal (1,0) + (0,1) pixel steps into a straight diagonal vector (only reset on >110 deg reversals)
-                rSwipeVecX = rSwipeVecX * 0.82f + uX * 0.18f;
-                rSwipeVecY = rSwipeVecY * 0.82f + uY * 0.18f;
+                // Hold shallow 5-15 deg diagonals across multi-pixel digitizer runs (only reset on >110 deg reversals)
+                rSwipeVecX = rSwipeVecX * 0.90f + uX * 0.10f;
+                rSwipeVecY = rSwipeVecY * 0.90f + uY * 0.10f;
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
             rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-            rSwipeHoldTicks = 6;   // bridge 6 x 8ms (48ms) across slow 1px digitizer gaps so slow swipes never cut off
+            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
             take = rSwipeLastTake;
-        } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.03f) {
+        } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.85f;
+            rSwipeLastTake *= 0.90f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
