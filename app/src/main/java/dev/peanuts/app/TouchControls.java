@@ -373,13 +373,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private long gyroLastT;
     // Multi-pointer button-drag 1:1 gyro aim (allows holding ZL + ZR together and swiping with either finger)
     private final java.util.HashMap<Integer, float[]> btnGyroPtrs = new java.util.HashMap<>();
-    // Direct 1:1 thumb-locked 60Hz Right-Stick Swipe integrator (moves strictly with thumb, stops instantaneously on rest)
-    private float rSwipeRemX, rSwipeRemY;
+    // Vector-merged 60Hz Right-Stick Swipe integrator (merges alternating (1,0)+(0,1) steps with zero coasting on stop)
+    private float rSwipeRemX, rSwipeRemY, rSwipeVecX, rSwipeVecY;
     private final Runnable rSwipeTick = this::stepRightSwipe;
     private int btnSwipePtrId = -1;
     private void stopRightSwipe() {
         removeCallbacks(rSwipeTick);
-        rSwipeRemX = rSwipeRemY = 0f;
+        rSwipeRemX = rSwipeRemY = rSwipeVecX = rSwipeVecY = 0f;
     }
     private void startBtnRightSwipe(int pid) {
         if (!host || !input) return;
@@ -419,14 +419,23 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (tried != null) poll();
             return;
         }
-        float maxStep = 95f * Math.max(0.25f, swipeSens);
+        float rad = Math.max(1f, floatR[1]);
+        // Cap per-frame pixel drain at StickFloat's exact saturation limit so fast flicks conserve full angular displacement
+        float maxStep = (StickFloat.SWIPE_SCALE * rad) / Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = (rSwipeRemX / rem) * take;
         float stepY = (rSwipeRemY / rem) * take;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        float rad = Math.max(1f, floatR[1]);
-        float[] v = StickFloat.swipe(stepX, stepY, 16L, rad, swipeSens, swipeVertRatio);
+        // 2-frame vector merge while thumb moves: turns alternating (1,0)+(0,1) steps into smooth 360-degree angles with zero coasting on stop
+        if (rSwipeVecX == 0f && rSwipeVecY == 0f) {
+            rSwipeVecX = stepX;
+            rSwipeVecY = stepY;
+        } else {
+            rSwipeVecX = rSwipeVecX * 0.50f + stepX * 0.50f;
+            rSwipeVecY = rSwipeVecY * 0.50f + stepY * 0.50f;
+        }
+        float[] v = StickFloat.swipe(rSwipeVecX, rSwipeVecY, 16L, rad, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
