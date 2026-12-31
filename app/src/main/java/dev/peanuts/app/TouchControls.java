@@ -419,8 +419,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Execute swipe displacement synchronously on every touch event (zero 16ms phase-beat judder, just like Touch-Gyro)
-            float maxStep = 140f * Math.max(0.25f, swipeSens);
+            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
+            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
             take = Math.min(rem, maxStep);
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
@@ -431,16 +431,17 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 rSwipeVecX = uX;
                 rSwipeVecY = uY;
             } else {
-                rSwipeVecX = rSwipeVecX * 0.50f + uX * 0.50f;
-                rSwipeVecY = rSwipeVecY * 0.50f + uY * 0.50f;
+                rSwipeVecX = rSwipeVecX * 0.55f + uX * 0.45f;
+                rSwipeVecY = rSwipeVecY * 0.55f + uY * 0.45f;
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.35f + take * 0.65f);
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
+            rSwipeHoldTicks = 6;   // bridge 6 x 8ms (48ms) across slow 1px digitizer gaps so slow swipes never cut off
             take = rSwipeLastTake;
-        } else if (rSwipeLastTake > 0.18f) {
-            // Fast 8ms (125Hz) bridge: keeps 60fps frames fed smoothly without multi-frame lag or beat judder
-            rSwipeLastTake *= 0.65f;
+        } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.03f) {
+            rSwipeHoldTicks--;
+            rSwipeLastTake *= 0.85f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
@@ -448,7 +449,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (tried != null) poll();
             return;
         }
-        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 12L, physRef, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 8L, physRef, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
