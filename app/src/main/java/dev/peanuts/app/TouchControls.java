@@ -415,7 +415,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             return;
         }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        float maxStep = 65f * Math.max(0.25f, swipeSens);
+        float maxStep = 28f * Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = rem > 0.001f ? (rSwipeRemX / rem) * take : 0f;
         float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
@@ -423,19 +423,26 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         rSwipeRemY -= stepY;
         float leadX, leadY;
         if (take > 0.001f) {
-            rSwipeHoldTicks = 3;   // bridge up to 3 frames (~48ms) between slow 1px touch samples so slow pans never chop
-            if (rSwipeSmoothX == 0f && rSwipeSmoothY == 0f) { rSwipeSmoothX = stepX; rSwipeSmoothY = stepY; }
-            else { rSwipeSmoothX = rSwipeSmoothX * 0.65f + stepX * 0.35f; rSwipeSmoothY = rSwipeSmoothY * 0.65f + stepY * 0.35f; }
-            // Derivative phase-lead: 0.30 * d(step)/dt cancels low-pass filter delay on initial touch and sharp reversals
-            leadX = rSwipeSmoothX + 0.30f * (stepX - rSwipePrevX);
-            leadY = rSwipeSmoothY + 0.30f * (stepY - rSwipePrevY);
+            rSwipeHoldTicks = 4;   // bridge up to 4 frames (~64ms) across slow 1px touch intervals without stutter
+            boolean reversal = (stepX * rSwipeSmoothX < 0f) || (stepY * rSwipeSmoothY < 0f);
+            if ((rSwipeSmoothX == 0f && rSwipeSmoothY == 0f) || reversal) {
+                rSwipeSmoothX = stepX;
+                rSwipeSmoothY = stepY;
+            } else {
+                rSwipeSmoothX = rSwipeSmoothX * 0.72f + stepX * 0.28f;
+                rSwipeSmoothY = rSwipeSmoothY * 0.72f + stepY * 0.28f;
+            }
+            // Apply derivative phase-lead only on fast flicks (>6px) or direction reversals—never pulse slow 1px pans
+            float dX = stepX - rSwipePrevX, dY = stepY - rSwipePrevY;
+            boolean fastOrRev = reversal || take > 6f;
+            leadX = rSwipeSmoothX + (fastOrRev ? 0.30f * dX : 0f);
+            leadY = rSwipeSmoothY + (fastOrRev ? 0.30f * dY : 0f);
             rSwipePrevX = stepX;
             rSwipePrevY = stepY;
         } else if (rSwipeHoldTicks > 0) {
             rSwipeHoldTicks--;
-            rSwipeSmoothX *= 0.85f;
-            rSwipeSmoothY *= 0.85f;
-            rSwipePrevX = rSwipePrevY = 0f;
+            rSwipeSmoothX *= 0.86f;
+            rSwipeSmoothY *= 0.86f;
             leadX = rSwipeSmoothX;
             leadY = rSwipeSmoothY;
         } else {
@@ -1547,11 +1554,12 @@ void releaseTimed() {
                     y = waitY[s] + floatDy[s];
                 } else {
                     float dx = x - swX[s], dy = y - swY[s];
-                    boolean idle = rSwipeRemX == 0f && rSwipeRemY == 0f && rSwipeSmoothX == 0f && rSwipeSmoothY == 0f;
                     swX[s] = x; swY[s] = y; swT[s] = t;
-                    rSwipeRemX += dx;
-                    rSwipeRemY += dy;
-                    if (idle) stepRightSwipe();
+                    if (dx != 0f || dy != 0f) {
+                        rSwipeRemX += dx;
+                        rSwipeRemY += dy;
+                        stepRightSwipe();
+                    }
                     return;
                 }
             } else { x += floatDx[s]; y += floatDy[s]; }
@@ -1711,10 +1719,9 @@ void releaseTimed() {
                                 float scaleRev = 0.5f / Math.max(1f, (float) getHeight());
                                 Native.touchGyro(dx * scaleRev * invX, dy * scaleRev * invY);
                             } else if (smode[1] == StickFloat.SWIPE && pid == btnSwipePtrId) {
-                                boolean idle = rSwipeRemX == 0f && rSwipeRemY == 0f && rSwipeSmoothX == 0f && rSwipeSmoothY == 0f && rSwipeHoldTicks == 0;
                                 rSwipeRemX += dx;
                                 rSwipeRemY += dy;
-                                if (idle) stepRightSwipe();
+                                stepRightSwipe();
                             }
                         }
                     }
