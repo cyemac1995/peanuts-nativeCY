@@ -88,14 +88,12 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Additive 2.8-degree tapered axial deadzone lift: ramps smoothly 0 -> 0.19 across 0..2.8 deg and clears game axial deadzones on every frame
-        float floor = SWIPE_DEADZONE;
-        float bx = Math.min(1f, Math.abs(nx) / 0.05f);
-        float by = Math.min(1f, Math.abs(ny) / 0.05f);
-        float fx = floor * bx, fy = floor * by;
-        float ax = Math.copySign(fx + (1f - fx) * Math.abs(nx) * raw, nx);
-        float ay = Math.copySign(fy + (1f - fy) * Math.abs(ny) * raw, ny);
-        return new float[] {Math.max(-1f, Math.min(1f, ax)), Math.max(-1f, Math.min(1f, ay))};
+        // Pure isotropic radial deadzone + continuous squircle: preserves exact 64ms diagonal angle with zero axis stair-stepping
+        float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
+        float squircle = maxAxis > 0.001f ? (1f + 0.28f * ((1f / maxAxis) - 1f)) : 1f;
+        float mag = SWIPE_DEADZONE + (1f - SWIPE_DEADZONE) * raw;
+        float out = Math.min(1f, mag * squircle);
+        return new float[] {nx * out, ny * out};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {

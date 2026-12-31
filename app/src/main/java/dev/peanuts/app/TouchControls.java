@@ -432,8 +432,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 rSwipeVecX = uX;
                 rSwipeVecY = uY;
             } else {
-                rSwipeVecX = rSwipeVecX * 0.55f + uX * 0.45f;
-                rSwipeVecY = rSwipeVecY * 0.55f + uY * 0.45f;
+                // 64ms direction filter at 125Hz (0.88/0.12): prevents alternating (1,0)+(0,1) pixels from oscillating on 30fps/60fps frames
+                rSwipeVecX = rSwipeVecX * 0.88f + uX * 0.12f;
+                rSwipeVecY = rSwipeVecY * 0.88f + uY * 0.12f;
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
@@ -506,8 +507,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     boolean phoneGyroEnabled() {
         SharedPreferences p = prefs();
         String gKey = titleId == null ? null : ControllerSettings.gameKey("phone_gyro", titleId);
-        if (gKey != null && p.contains(gKey)) return p.getBoolean(gKey, !touchGyro);
-        return p.contains("phone_gyro") ? p.getBoolean("phone_gyro", !touchGyro) : !touchGyro;
+        if (gKey != null && p.contains(gKey)) return p.getBoolean(gKey, true);
+        return p.getBoolean("phone_gyro", true);
     }
 
     private void setTouchGyroActive(boolean on) {
@@ -519,8 +520,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     /** Syncs 1:1 Touch-Gyro state across per-game prefs, global prefs, and marker files so TouchPage Settings stays in sync */
     private void syncTouchGyro(boolean on) {
         touchGyro = on;
-        SharedPreferences.Editor ed = prefs().edit().putBoolean("touch_gyro", on).putBoolean("phone_gyro", !on);
-        if (titleId != null) ed.putBoolean(ControllerSettings.gameKey("touch_gyro", titleId), on).putBoolean(ControllerSettings.gameKey("phone_gyro", titleId), !on);
+        SharedPreferences.Editor ed = prefs().edit().putBoolean("touch_gyro", on);
+        if (titleId != null) ed.putBoolean(ControllerSettings.gameKey("touch_gyro", titleId), on);
         ed.commit();
         try {
             java.io.File dir = getContext().getFilesDir();
@@ -1031,7 +1032,7 @@ void releaseTimed() {
         try { return ControlsDoc.read(s); }
         catch (IllegalArgumentException e) {
             if (s.contains("extra8")) try {
-                ControlsDoc fixed = ControlsDoc.read(s.replaceAll("(?m)^(extra8\\b(?:(?!presses=).)*)$", "$1 presses=A"));
+                ControlsDoc fixed = ControlsDoc.read(s.replace(" presses=A", "").replaceAll("(?m)^(extra8\\b.*)$", "$1 presses=a"));
                 prefs().edit().putString(key, fixed.write()).commit();
                 return fixed;
             } catch (IllegalArgumentException ignored) {}
@@ -1561,7 +1562,7 @@ void releaseTimed() {
                         }
                         editor.begin();
                         ControlsDoc.Control c = new ControlsDoc.Control();
-                        c.id = "extra8"; c.kind = ControlsDoc.BUTTON; c.presses = java.util.Collections.singletonList("A"); c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
+                        c.id = "extra8"; c.kind = ControlsDoc.BUTTON; c.presses = java.util.Collections.singletonList("a"); c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
                         editor.controls().add(c);
                         relayout(); saveEdits();
                         note("on-screen controls: added Swipe / Gyro toggle button");

@@ -192,7 +192,7 @@ public final class TouchPage extends Activity {
         fpsFeatures.addView(autoRunRow.view);
 
         PUi.Setting tgyroRow = toggle("motion", "1:1 Touch swipe to gyro aim", "Turns right-side swipes into 1:1 Switch gyroscope camera rotation (in games with gyro aim)", "touch_gyro", initialTgyro);
-        PUi.Setting phoneGyroRow = toggle("motion", "Phone gyro sensor", "Uses your phone's physical tilt sensor (turn off to prevent hand tilt from moving the camera during touch-gyro)", "phone_gyro", !initialTgyro);
+        PUi.Setting phoneGyroRow = toggle("motion", "Phone gyro sensor", "Master switch for your phone's physical tilt sensor (turn off to prevent hand tilt from moving the camera)", "phone_gyro", true);
         PUi.Setting gyroBtnsRow = row("buttons", "Swipe-to-aim buttons", TouchControls.gyroButtonsLabel(prefs().getString(r("touch_gyro_btns"), TouchControls.DEFAULT_GYRO_BTNS)), null).chevron(this);
         gyroBtnsRow.view.setOnClickListener(v -> {
             String[] ids = TouchControls.GYRO_BTN_IDS;
@@ -241,13 +241,7 @@ public final class TouchPage extends Activity {
             preview.reload();
         });
         tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
-            SharedPreferences.Editor ed = prefs().edit().putBoolean(k("touch_gyro"), on).putBoolean(k("phone_gyro"), !on);
-            if (titleId == null) {
-                for (String key : new ArrayList<>(prefs().getAll().keySet()))
-                    if (key.startsWith("phone_gyro@")) ed.remove(key);
-            }
-            ed.commit();
-            phoneGyroRow.toggle.setChecked(!on);
+            prefs().edit().putBoolean(k("touch_gyro"), on).commit();
             try {
                 if (titleId == null) {
                     if (on) globalTgyro.createNewFile(); else globalTgyro.delete();
