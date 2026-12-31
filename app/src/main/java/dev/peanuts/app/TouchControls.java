@@ -268,7 +268,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         boolean sticksChanged = !sticksNow().equals(sticksRead);   // Left / Right stick on the page (every game's on a default screen, or the game's own)
         if (layoutChanged || sticksChanged || touchGyro != touchGyroBefore || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         if (input) Native.touchInvert(invert);
-        if (host) Native.touchGyroActive(touchGyro && active());
+        setTouchGyroActive(touchGyro && active());
         scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
     }
@@ -499,11 +499,16 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         apply();
     }
 
-private void apply() {
-      stopTimed();
-      stopBtnRightSwipe();
+    private void setTouchGyroActive(boolean on) {
+        if (!host) return;
+        try { Native.touchGyroActive(on); } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    private void apply() {
+        stopTimed();
+        stopBtnRightSwipe();
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
-        if (host) Native.touchGyroActive(touchGyro && active());
+        setTouchGyroActive(touchGyro && active());
         scheduleHide();
         Arrays.fill(pressed, 0); Arrays.fill(prev, 0); Arrays.fill(sticks, 0);
         if (!active() || editing && !trying) Arrays.fill(floatId, -1);   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
