@@ -183,6 +183,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         handle.setContentDescription("Open the in-game panel");
         handle.setOnClickListener(v -> panel.open());   // TalkBack's double tap
         root.addView(handle, root.indexOfChild(panel), new FrameLayout.LayoutParams(Math.round(20 * dp), Math.round(140 * dp), Gravity.END | Gravity.TOP));
+        controls.onPhoneGyroChanged = this::syncMotionSensor;
         // Auto with a gamepad connected, or Off: the handle goes with the controls (Back or a gamepad's Home button opens the panel)
         controls.onSwitch = v -> handle.setVisibility(v ? View.VISIBLE : View.GONE);
         controls.setMode(TouchControls.mode(this, titleId()));   // the game's own Show when it has one
@@ -1702,7 +1703,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         });
         usbPads.start();
         if (resumedNow) { Native.lifecycle(3); rotationWatch.resume(); } else rotationWatch.now();   // resumed before the start, onResume did not follow the turns (#811) or set host g_resumed
-        if (resumedNow && !paused) { Native.motionStart(); padMotion.resume(); }   // the screen was resumed before the game started (onResume then did nothing): the sensors start here
+        if (resumedNow && !paused) { syncMotionSensor(); padMotion.resume(); }   // the screen was resumed before the game started (onResume then did nothing): the sensors start here
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         // Settings › App › Extras › Play with other apps' sound (PeanutsPrefs.mixAudio, off by default; #819). On: no audio focus, so the game plays
         // beside a video in picture-in-picture or music, and only a phone call interrupts it, through the audio mode (AudioFocus.interrupts), which also ends an
@@ -1915,12 +1916,18 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         pausedView.setVisibility(View.VISIBLE);
     }
 
+    private void syncMotionSensor() {
+        if (!started) return;
+        if (resumedNow && !paused && (controls == null || controls.phoneGyroEnabled())) Native.motionStart();
+        else Native.motionStop();
+    }
+
     private void unpause() {
         if (!paused) return;
         paused = false;
         pausedView.setVisibility(View.GONE);
         Native.lifecycle(5);
-        if (resumedNow) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }
+        if (resumedNow) { syncMotionSensor(); if (padMotion != null) padMotion.resume(); }
     }
 
     /**
@@ -2004,7 +2011,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
         for (int id : pads) padSetup(id);   // the Controllers page may have changed a controller's setup while this screen was away
         if (rumble != null) rumble.reroute(pads);
-        if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
+        if (!paused) { syncMotionSensor(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }
     private boolean resumedNow;
     /** The game menu opened the Controllers page (InGamePanel): the return from it is no trip to the background that pause-on-return is for, once */

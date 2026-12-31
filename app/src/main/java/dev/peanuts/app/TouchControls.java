@@ -500,16 +500,26 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         apply();
     }
 
+    Runnable onPhoneGyroChanged;
+
+    boolean phoneGyroEnabled() {
+        SharedPreferences p = prefs();
+        String gKey = titleId == null ? null : ControllerSettings.gameKey("phone_gyro", titleId);
+        if (gKey != null && p.contains(gKey)) return p.getBoolean(gKey, !touchGyro);
+        return p.contains("phone_gyro") ? p.getBoolean("phone_gyro", !touchGyro) : !touchGyro;
+    }
+
     private void setTouchGyroActive(boolean on) {
         if (!host) return;
         try { Native.touchGyroActive(on); } catch (UnsatisfiedLinkError ignored) {}
+        if (onPhoneGyroChanged != null) onPhoneGyroChanged.run();
     }
 
     /** Syncs 1:1 Touch-Gyro state across per-game prefs, global prefs, and marker files so TouchPage Settings stays in sync */
     private void syncTouchGyro(boolean on) {
         touchGyro = on;
-        SharedPreferences.Editor ed = prefs().edit().putBoolean("touch_gyro", on);
-        if (titleId != null) ed.putBoolean(ControllerSettings.gameKey("touch_gyro", titleId), on);
+        SharedPreferences.Editor ed = prefs().edit().putBoolean("touch_gyro", on).putBoolean("phone_gyro", !on);
+        if (titleId != null) ed.putBoolean(ControllerSettings.gameKey("touch_gyro", titleId), on).putBoolean(ControllerSettings.gameKey("phone_gyro", titleId), !on);
         ed.commit();
         try {
             java.io.File dir = getContext().getFilesDir();
