@@ -53,6 +53,7 @@ public final class TouchPage extends Activity {
 
     private TouchControls preview;
     private PUi.Setting shownRow, gamesRow, colorsRow, skinRow, feelRow;
+    private Runnable syncRightStickState;
     private String titleId;   // one game's page (its game page's Controls): its own settings, else null for every game
     private final java.util.List<Runnable> sliders = new java.util.ArrayList<>();   // each slider reads its pref again (back on the page, after Import)
 
@@ -210,7 +211,7 @@ public final class TouchPage extends Activity {
                     })
                     .setNegativeButton("Cancel", null).show();
         });
-        Runnable syncRightStickState = () -> {
+        syncRightStickState = () -> {
             boolean on = tgyroRow.toggle.isChecked();
             if (on) {
                 if (titleId == null) TouchControls.stickMode(this, true, "fixed");
