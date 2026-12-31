@@ -26,9 +26,9 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.16f;
-    /** 18% radial deadzone floor (clears Switch ~15-18% inner deadzones on ultra-slow CODM walking turns) */
-    static final float SWIPE_DEADZONE = 0.18f;
+    static final float SWIPE_SCALE = 0.55f;
+    /** 17% radial deadzone floor (clears Switch ~15-17% inner deadzones cleanly on slow CODM walking pans) */
+    static final float SWIPE_DEADZONE = 0.17f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */

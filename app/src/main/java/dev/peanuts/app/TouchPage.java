@@ -221,12 +221,13 @@ public final class TouchPage extends Activity {
                         ((TextView) ((ViewGroup) col).getChildAt(1)).setText("Fixed: where it is drawn (locked while 1:1 touch-to-gyro is on)");
                 }
             }
+            boolean swipeBtnsOn = on || StickFloat.mode(stickNow(true)) == StickFloat.SWIPE;
             rightStickView.setEnabled(!on);
             rightStickView.setClickable(!on);
             rightStickView.setAlpha(on ? 0.4f : 1.0f);
-            gyroBtnsRow.view.setEnabled(on);
-            gyroBtnsRow.view.setClickable(on);
-            gyroBtnsRow.view.setAlpha(on ? 1.0f : 0.4f);
+            gyroBtnsRow.view.setEnabled(swipeBtnsOn);
+            gyroBtnsRow.view.setClickable(swipeBtnsOn);
+            gyroBtnsRow.view.setAlpha(swipeBtnsOn ? 1.0f : 0.4f);
         };
         tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
             prefs().edit().putBoolean(k("touch_gyro"), on).commit();
@@ -316,7 +317,9 @@ public final class TouchPage extends Activity {
                 .setSingleChoiceItems(names, StickFloat.mode(stickNow(right)), (d, w) -> {
                     if (titleId == null) TouchControls.stickMode(this, right, StickFloat.MODES[w]);
                     else prefs().edit().putString(k(right ? "stick_r" : "stick_l"), StickFloat.MODES[w]).commit();   // a game's own: over any layout's mode
-                    value.run(); preview.reload(); d.dismiss();
+                    value.run();
+                 if (right && syncRightStickState != null) syncRightStickState.run();
+                 preview.reload(); d.dismiss();
                 })
                 .setNegativeButton("Cancel", null).show());
         return row.view;

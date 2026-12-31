@@ -373,43 +373,75 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private long gyroLastT;
     // Multi-pointer button-drag 1:1 gyro aim (allows holding ZL + ZR together and swiping with either finger)
     private final java.util.HashMap<Integer, float[]> btnGyroPtrs = new java.util.HashMap<>();
-    // Smooth, distance-consistent Right-Stick Swipe accumulator (eliminates staircase jitter)
+    // Smooth 60Hz CODM-calibrated Right-Stick Swipe accumulator (bridges slow 1px digitizer gaps without chop)
     private float rSwipeRemX, rSwipeRemY, rSwipeSmoothX, rSwipeSmoothY;
+    private int rSwipeHoldTicks;
     private final Runnable rSwipeTick = this::stepRightSwipe;
+    private int btnSwipePtrId = -1;
     private void stopRightSwipe() {
         removeCallbacks(rSwipeTick);
         rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
+        rSwipeHoldTicks = 0;
+    }
+    private void startBtnRightSwipe(int pid) {
+        if (!host || !input) return;
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+        float rx = w * 0.75f, ry = h * 0.75f, rr = 48f * unit();
+        for (int i = 0; i < nHost; i++) if (kind[i] == STICK && stick[i] == 1) { rx = cx[i]; ry = cy[i]; rr = Math.max(1f, r[i]); break; }
+        btnSwipePtrId = pid;
+        floatId[1] = 31;
+        waitT[1] = -1;
+        waitX[1] = rx;
+        waitY[1] = ry;
+        floatDx[1] = -PARK * w;
+        floatDy[1] = 0f;
+        floatR[1] = rr;
+        Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 31, (rx - PARK * w) / w, ry / h, 0);
+    }
+    private void stopBtnRightSwipe() {
+        stopRightSwipe();
+        if (btnSwipePtrId >= 0 && input) {
+            int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+            Native.touch2(MotionEvent.ACTION_POINTER_UP, 31, (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
+        }
+        btnSwipePtrId = -1;
+        if (floatId[1] == 31) floatId[1] = -1;
     }
     private void stepRightSwipe() {
         removeCallbacks(rSwipeTick);
         int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
         if (w <= 0 || h <= 0 || floatId[1] < 0 || waitT[1] >= 0) {
-            rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
+            stopRightSwipe();
             return;
         }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        float maxStep = 24f * Math.max(0.25f, swipeSens);
+        float maxStep = 65f * Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = rem > 0.001f ? (rSwipeRemX / rem) * take : 0f;
         float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        // Instant frame-1 attack + 55/45 hold blend so ultra-slow CODM walking turns never dip between 1px digitizer ticks
-        if (rSwipeSmoothX == 0f && rSwipeSmoothY == 0f) { rSwipeSmoothX = stepX; rSwipeSmoothY = stepY; }
-        else { rSwipeSmoothX = rSwipeSmoothX * 0.55f + stepX * 0.45f; rSwipeSmoothY = rSwipeSmoothY * 0.55f + stepY * 0.45f; }
-        if (rem < 0.02f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.03f) {
-            rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
+        if (take > 0.001f) {
+            rSwipeHoldTicks = 3;   // bridge up to 3 frames (~48ms) between slow 1px touch samples so slow pans never chop
+            if (rSwipeSmoothX == 0f && rSwipeSmoothY == 0f) { rSwipeSmoothX = stepX; rSwipeSmoothY = stepY; }
+            else { rSwipeSmoothX = rSwipeSmoothX * 0.65f + stepX * 0.35f; rSwipeSmoothY = rSwipeSmoothY * 0.65f + stepY * 0.35f; }
+        } else if (rSwipeHoldTicks > 0) {
+            rSwipeHoldTicks--;
+            rSwipeSmoothX *= 0.85f;
+            rSwipeSmoothY *= 0.85f;
+        } else {
+            stopRightSwipe();
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
             return;
         }
         float rad = Math.max(1f, floatR[1]);
-        float[] v = StickFloat.swipe(rSwipeSmoothX, rSwipeSmoothY, 8L, rad, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(rSwipeSmoothX, rSwipeSmoothY, 16L, rad, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
         if (tried != null) poll();
-        postDelayed(rSwipeTick, 8L);
+        postDelayed(rSwipeTick, 16L);
     }
     // Auto-ADS on ZR (presses ZL first, waits autoAdsDelayMs, then fires ZR; fires instantly if ZL is already held manually)
     private boolean autoAdsZr;
@@ -457,7 +489,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
 
 private void apply() {
       stopTimed();
-      stopRightSwipe();
+      stopBtnRightSwipe();
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
         if (host) Native.touchGyroActive(touchGyro && active());
         scheduleHide();
@@ -511,7 +543,7 @@ private void apply() {
     }
 
     private int gyroButtonAt(float x, float y) {
-        if (!touchGyro || gyroButtons.isEmpty()) return -1;
+        if ((!touchGyro && smode[1] != StickFloat.SWIPE) || gyroButtons.isEmpty()) return -1;
         int best = -1;
         float bestD = Float.MAX_VALUE;
         for (int i = 0; i < n; i++) {
@@ -540,7 +572,7 @@ private void apply() {
 void releaseTimed() {
       clearAutoAds();
       clearAutoRun();
-      stopRightSwipe();
+      stopBtnRightSwipe();
         if (timed.next() < 0 && !timed.toggled()) { invalidate(); return; }
         stopTimed();
         scheduleHide();
@@ -1605,8 +1637,9 @@ void releaseTimed() {
                     invalidate();   // drawn under the thumb now, in this frame, not only once it moves
                     break;
                 }
-                if (touchGyro && active() && gyroButtonAt(e.getX(i), e.getY(i)) >= 0) {
-                    btnGyroPtrs.put(id, new float[]{e.getX(i), e.getY(i), (float) e.getEventTime()});
+                 if ((touchGyro || smode[1] == StickFloat.SWIPE) && active() && gyroButtonAt(e.getX(i), e.getY(i)) >= 0) {
+                 btnGyroPtrs.put(id, new float[]{e.getX(i), e.getY(i), (float) e.getEventTime()});
+                 if (!touchGyro && smode[1] == StickFloat.SWIPE && btnSwipePtrId < 0) startBtnRightSwipe(id);
                 }
                 int hitBtn = active() ? buttonHit(e.getX(i), e.getY(i)) : -1;
                 if (hitBtn >= 0 && kind[hitBtn] == BUTTON) {
@@ -1663,10 +1696,17 @@ void releaseTimed() {
                         float dx = gx - bLast[0], dy = gy - bLast[1];
                         bLast[0] = gx; bLast[1] = gy; bLast[2] = (float) gt;
                         if (host && (dx != 0 || dy != 0)) {
-                            float invX = (invert & 1) != 0 ? 1f : -1f;
-                            float invY = (invert & 2) != 0 ? 1f : -1f;
-                            float scaleRev = 0.5f / Math.max(1f, (float) getHeight());
-                            Native.touchGyro(dx * scaleRev * invX, dy * scaleRev * invY);
+                            if (touchGyro) {
+                                float invX = (invert & 1) != 0 ? 1f : -1f;
+                                float invY = (invert & 2) != 0 ? 1f : -1f;
+                                float scaleRev = 0.5f / Math.max(1f, (float) getHeight());
+                                Native.touchGyro(dx * scaleRev * invX, dy * scaleRev * invY);
+                            } else if (smode[1] == StickFloat.SWIPE && pid == btnSwipePtrId) {
+                                boolean idle = rSwipeRemX == 0f && rSwipeRemY == 0f && rSwipeSmoothX == 0f && rSwipeSmoothY == 0f && rSwipeHoldTicks == 0;
+                                rSwipeRemX += dx;
+                                rSwipeRemY += dy;
+                                if (idle) stepRightSwipe();
+                            }
                         }
                     }
                  if (leftAutoRun && pid == floatId[0] && floatId[0] >= 0 && waitT[0] < 0) {
@@ -1699,6 +1739,7 @@ void releaseTimed() {
                     return true;
                 }
                 btnGyroPtrs.remove(id);
+                if (id == btnSwipePtrId) stopBtnRightSwipe();
                 if (id == zlPtrId) zlPtrId = -1;
                 if (id == zrAutoPtrId) { clearAutoAds(); scheduleHide(); return true; }
                 if (leftAutoRun && id == floatId[0] && floatId[0] >= 0) {
@@ -1724,7 +1765,7 @@ void releaseTimed() {
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
-                btnGyroPtrs.clear(); zlPtrId = -1; zrBtnIdx = -1; clearAutoAds(); clearAutoRun(); stopRightSwipe();
+                btnGyroPtrs.clear(); zlPtrId = -1; zrBtnIdx = -1; clearAutoAds(); clearAutoRun(); stopBtnRightSwipe();
                 gyroPtrId = -1; dropped.clear(); ownPtr.clear(); Arrays.fill(held, false); stopTimed();
                 toggleId = -1;
                 removeCallbacks(longPress);
