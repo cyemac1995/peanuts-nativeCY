@@ -379,7 +379,44 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private int rSwipeHoldTicks;
     private long rSwipeLastFrameNs;
     private final android.view.Choreographer.FrameCallback rSwipeFrame = frameTimeNanos -> stepRightSwipe(frameTimeNanos);
-5        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+    private int btnSwipePtrId = -1;
+    private void stopRightSwipe() {
+        android.view.Choreographer.getInstance().removeFrameCallback(rSwipeFrame);
+        rSwipeLastFrameNs = 0L;
+        rSwipeRemX = rSwipeRemY = rSwipeVecX = rSwipeVecY = rSwipeLastTake = 0f;
+        rSwipeHoldTicks = 0;
+    }
+    private void startBtnRightSwipe(int pid) {
+        if (!host || !input) return;
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+        float rx = w * 0.75f, ry = h * 0.75f, rr = 48f * unit();
+        for (int i = 0; i < nHost; i++) if (kind[i] == STICK && stick[i] == 1) { rx = cx[i]; ry = cy[i]; rr = Math.max(1f, r[i]); break; }
+        btnSwipePtrId = pid;
+        floatId[1] = 31;
+        waitT[1] = -1;
+        waitX[1] = rx;
+        waitY[1] = ry;
+        floatDx[1] = -PARK * w;
+        floatDy[1] = 0f;
+        floatR[1] = rr;
+        Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 31, (rx - PARK * w) / w, ry / h, 0);
+    }
+    private void stopBtnRightSwipe() {
+        stopRightSwipe();
+        if (btnSwipePtrId >= 0 && input) {
+            int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+            Native.touch2(MotionEvent.ACTION_POINTER_UP, 31, (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
+        }
+        btnSwipePtrId = -1;
+        if (floatId[1] == 31) floatId[1] = -1;
+    }
+    private void stepRightSwipe(long frameTimeNanos) {
+        android.view.Choreographer.getInstance().removeFrameCallback(rSwipeFrame);
+        long dtMs = (rSwipeLastFrameNs > 0L && frameTimeNanos > rSwipeLastFrameNs)
+                ? Math.max(4L, Math.min(20L, (frameTimeNanos - rSwipeLastFrameNs) / 1_000_000L))
+                : 8L;
+        rSwipeLastFrameNs = frameTimeNanos;
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
         if (w <= 0 || h <= 0 || floatId[1] < 0 || waitT[1] >= 0) {
             stopRightSwipe();
             return;
