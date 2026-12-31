@@ -88,12 +88,13 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Exact inverse per-axis deadzone (D = 0.14f) down to 0.0001 deg (|n| > 1.7e-6f):
-        // Effective turn speed after game deadzone is (nx * raw, ny * raw) with 100% equal speed across all 360 degrees
+        // Smooth tapered axial deadzone lift + continuous radial floor: eliminates 0 -> +0.19 -> -0.19 staircase steps on diagonals
         float floor = SWIPE_DEADZONE;
-        float ax = Math.abs(nx) > 1.7e-6f ? Math.copySign(floor + (1f - floor) * Math.abs(nx) * raw, nx) : 0f;
-        float ay = Math.abs(ny) > 1.7e-6f ? Math.copySign(floor + (1f - floor) * Math.abs(ny) * raw, ny) : 0f;
-        return new float[] {ax, ay};
+        float bx = Math.min(1f, Math.abs(nx) / 0.25f);
+        float by = Math.min(1f, Math.abs(ny) / 0.25f);
+        float ax = (floor * bx + (1f - floor * bx) * raw) * nx;
+        float ay = (floor * by + (1f - floor * by) * raw) * ny;
+        return new float[] {Math.max(-1f, Math.min(1f, ax)), Math.max(-1f, Math.min(1f, ay))};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {

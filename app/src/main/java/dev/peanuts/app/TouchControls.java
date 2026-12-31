@@ -736,7 +736,7 @@ void releaseTimed() {
         for (int pass = 0; pass < 2; pass++) {   // the host's controls first, then Home, Capture and the timed buttons
             for (int i = 0; i < list.size(); i++) {
                 ControlsDoc.Control c = list.get(i);
-                boolean isAimToggle = "aim_toggle".equals(c.id);
+                boolean isAimToggle = "extra_aim".equals(c.id);
                 if (at[2][i] <= 0 || (c.host() && !c.timed() && !isAimToggle) == (pass == 1)) continue;   // hidden
                 int k = ControlsDoc.STICK.equals(c.kind) ? STICK : ControlsDoc.DPAD.equals(c.kind) ? DPAD : ControlsDoc.HOME.equals(c.kind) ? HOME
                         : ControlsDoc.CAPTURE.equals(c.kind) ? CAPTURE : isAimToggle ? AIM_TOGGLE : BUTTON;
@@ -803,7 +803,7 @@ void releaseTimed() {
             case "dpad": return "D-pad";
             case "home": return "Home";
             case "capture": return "Capture";
-            case "aim_toggle": return "Swipe / Gyro";
+            case "extra_aim": return "Swipe / Gyro";
             default: return ControlsDoc.label(c);
         }
     }
@@ -1537,7 +1537,7 @@ void releaseTimed() {
                 String[] addChoices = {"Controller button…", "Swipe / Gyro toggle button"};
                 new dev.peanuts.ui.Sheet(getContext()).setTitle("Add to layout").setItems(addChoices, (d2, which) -> {
                     if (which == 1) {
-                        for (ControlsDoc.Control existing : editor.controls()) if ("aim_toggle".equals(existing.id)) {
+                        for (ControlsDoc.Control existing : editor.controls()) if ("extra_aim".equals(existing.id)) {
                             editor.begin();
                             existing.shown = true;
                             relayout(); saveEdits();
@@ -1545,7 +1545,7 @@ void releaseTimed() {
                         }
                         editor.begin();
                         ControlsDoc.Control c = new ControlsDoc.Control();
-                        c.id = "aim_toggle"; c.kind = ControlsDoc.BUTTON; c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
+                        c.id = "extra_aim"; c.kind = ControlsDoc.BUTTON; c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
                         editor.controls().add(c);
                         relayout(); saveEdits();
                         note("on-screen controls: added Swipe / Gyro toggle button");
@@ -1960,7 +1960,7 @@ void releaseTimed() {
                 for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb, ControlsDoc.CROSS.equals(list.get(src[i]).style), padArm[i], padWide[i], padTall[i]);
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
-            else if (kind[i] == AIM_TOGGLE) painter.button(c, "aim_toggle", cx[i], cy[i], r[i], touchGyro ? "Gyro" : "Swipe", true, touchGyro || held[i], rgb);
+            else if (kind[i] == AIM_TOGGLE) painter.button(c, "extra_aim", cx[i], cy[i], r[i], touchGyro ? "Gyro" : "Swipe", true, touchGyro || held[i], rgb);
             else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || zrBtnIdx == i || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
         }
         if (leftAutoRun && autoRunShown && !editing) {
@@ -2069,7 +2069,7 @@ void releaseTimed() {
         fill.setColor(Color.argb(120, 255, 255, 255)); c.drawRoundRect(slider, 3 * u, 3 * u, fill);
         fill.setColor(Color.rgb(255, 210, 60)); rect.set(slider.left, slider.top, tx0, slider.bottom); c.drawRoundRect(rect, 3 * u, 3 * u, fill);
         c.drawCircle(tx0, slider.centerY(), 10 * u, fill);
-        boolean aimBtn = "aim_toggle".equals(ctl.id);
+        boolean aimBtn = "extra_aim".equals(ctl.id);
         boolean st = ControlsDoc.STICK.equals(ctl.kind), bt = ControlsDoc.BUTTON.equals(ctl.kind) && !aimBtn, dp = ControlsDoc.DPAD.equals(ctl.kind);   // a stick's bar has
         boolean rStick = st && "stick_r".equals(ctl.id);
         boolean cross = dp && ControlsDoc.CROSS.equals(ctl.style);
