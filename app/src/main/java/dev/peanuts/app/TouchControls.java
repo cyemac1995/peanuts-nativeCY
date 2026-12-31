@@ -420,22 +420,25 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             return;
         }
         float rad = Math.max(1f, floatR[1]);
-        // Cap per-frame pixel drain at StickFloat's exact saturation limit so fast flicks conserve full angular displacement
+        // Cap per-frame pixel drain at StickFloat's exact linear limit so fast flicks conserve full angular displacement
         float maxStep = (StickFloat.SWIPE_SCALE * rad) / Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = (rSwipeRemX / rem) * take;
         float stepY = (rSwipeRemY / rem) * take;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        // 2-frame vector merge while thumb moves: turns alternating (1,0)+(0,1) steps into smooth 360-degree angles with zero coasting on stop
-        if (rSwipeVecX == 0f && rSwipeVecY == 0f) {
-            rSwipeVecX = stepX;
-            rSwipeVecY = stepY;
+        // Separate 80ms direction vector from instantaneous speed: keeps shallow 15-75 deg diagonals steady while stopping dead on rest
+        float uX = stepX / take, uY = stepY / take;
+        if (rSwipeVecX == 0f && rSwipeVecY == 0f || (uX * rSwipeVecX + uY * rSwipeVecY) < 0.25f) {
+            rSwipeVecX = uX;
+            rSwipeVecY = uY;
         } else {
-            rSwipeVecX = rSwipeVecX * 0.50f + stepX * 0.50f;
-            rSwipeVecY = rSwipeVecY * 0.50f + stepY * 0.50f;
+            rSwipeVecX = rSwipeVecX * 0.78f + uX * 0.22f;
+            rSwipeVecY = rSwipeVecY * 0.78f + uY * 0.22f;
+            float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
+            if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
         }
-        float[] v = StickFloat.swipe(rSwipeVecX, rSwipeVecY, 16L, rad, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 16L, rad, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);

@@ -26,8 +26,8 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.085f;
-    /** 15% smooth radial deadzone floor (clears inner deadzones without staircase axis clamping) */
+    static final float SWIPE_SCALE = 0.095f;
+    /** 15% linear axial deadzone floor (clears game per-axis deadzones without staircase steps or acceleration) */
     static final float SWIPE_DEADZONE = 0.15f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
@@ -80,7 +80,7 @@ final class StickFloat {
     }
 
     static float[] swipe(float dx, float dy, long ms, float r, float sens, float vertRatio) {
-        // Vertical ratio scales pitch and smoothly aligns all 360-degree angles with zero staircase clamping
+        // Vertical ratio scales pitch; linear response capped at 0.85f avoids analog acceleration ramps across all games
         float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
         if (dist < 0.005f) return new float[] {0f, 0f};
@@ -88,12 +88,11 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Smooth continuous squircle expansion (no per-axis step clamps) so diagonals glide seamlessly across 360 degrees
-        float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
-        float squircle = maxAxis > 0.001f ? (1f + 0.35f * ((1f / maxAxis) - 1f)) : 1f;
-        float mag = SWIPE_DEADZONE + (1f - SWIPE_DEADZONE) * raw;
-        float out = Math.min(1f, mag * squircle);
-        return new float[] {nx * out, ny * out};
+        // Universal linear per-axis deadzone compression [0..1] -> [0.13..0.85]: clears all Switch game axial deadzones while staying below 0.86+ analog acceleration ramps
+        float maxOut = 0.85f;
+        float ax = Math.abs(nx) > 0.04f ? Math.copySign(0.13f + (maxOut - 0.13f) * Math.abs(nx) * raw, nx) : 0f;
+        float ay = Math.abs(ny) > 0.04f ? Math.copySign(0.13f + (maxOut - 0.13f) * Math.abs(ny) * raw, ny) : 0f;
+        return new float[] {Math.max(-maxOut, Math.min(maxOut, ax)), Math.max(-maxOut, Math.min(maxOut, ay))};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
