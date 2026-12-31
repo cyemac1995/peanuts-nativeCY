@@ -373,15 +373,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private long gyroLastT;
     // Multi-pointer button-drag 1:1 gyro aim (allows holding ZL + ZR together and swiping with either finger)
     private final java.util.HashMap<Integer, float[]> btnGyroPtrs = new java.util.HashMap<>();
-    // PD-compensated 60Hz Right-Stick Swipe integrator (conserves integral displacement + derivative phase-lead on start/reversal)
-    private float rSwipeRemX, rSwipeRemY, rSwipeSmoothX, rSwipeSmoothY, rSwipePrevX, rSwipePrevY;
-    private int rSwipeHoldTicks;
+    // Direct 1:1 thumb-locked 60Hz Right-Stick Swipe integrator (moves strictly with thumb, stops instantaneously on rest)
+    private float rSwipeRemX, rSwipeRemY;
     private final Runnable rSwipeTick = this::stepRightSwipe;
     private int btnSwipePtrId = -1;
     private void stopRightSwipe() {
         removeCallbacks(rSwipeTick);
-        rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = rSwipePrevX = rSwipePrevY = 0f;
-        rSwipeHoldTicks = 0;
+        rSwipeRemX = rSwipeRemY = 0f;
     }
     private void startBtnRightSwipe(int pid) {
         if (!host || !input) return;
@@ -415,43 +413,20 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             return;
         }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        float maxStep = 95f * Math.max(0.25f, swipeSens);
-        float take = Math.min(rem, maxStep);
-        float stepX = rem > 0.001f ? (rSwipeRemX / rem) * take : 0f;
-        float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
-        rSwipeRemX -= stepX;
-        rSwipeRemY -= stepY;
-        float leadX, leadY;
-        if (take > 0.001f) {
-            rSwipeHoldTicks = 4;   // bridge up to 4 frames (~64ms) across slow 1px touch intervals without stutter
-            float prevMag = (float) Math.hypot(rSwipeSmoothX, rSwipeSmoothY);
-            float dot = prevMag > 0.001f ? ((stepX * rSwipeSmoothX + stepY * rSwipeSmoothY) / (take * prevMag)) : 1f;
-            boolean sharpTurn = dot < 0.25f;   // only reset filter on sharp >75-degree reversals, never during smooth 360-degree circles
-            float smoothMag = (prevMag == 0f || sharpTurn) ? take : (prevMag * 0.70f + take * 0.30f);
-            // Apply derivative phase-lead on fast flicks (>6px) or sharp direction reversals while keeping exact 360-degree angle
-            float dMag = take - (float) Math.hypot(rSwipePrevX, rSwipePrevY);
-            float outMag = smoothMag + ((sharpTurn || take > 6f) ? 0.30f * dMag : 0f);
-            float dirX = stepX / take, dirY = stepY / take;
-            rSwipeSmoothX = dirX * smoothMag;
-            rSwipeSmoothY = dirY * smoothMag;
-            leadX = dirX * Math.max(0.05f, outMag);
-            leadY = dirY * Math.max(0.05f, outMag);
-            rSwipePrevX = stepX;
-            rSwipePrevY = stepY;
-        } else if (rSwipeHoldTicks > 0) {
-            rSwipeHoldTicks--;
-            rSwipeSmoothX *= 0.86f;
-            rSwipeSmoothY *= 0.86f;
-            leadX = rSwipeSmoothX;
-            leadY = rSwipeSmoothY;
-        } else {
+        if (rem < 0.01f) {
             stopRightSwipe();
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
             return;
         }
+        float maxStep = 95f * Math.max(0.25f, swipeSens);
+        float take = Math.min(rem, maxStep);
+        float stepX = (rSwipeRemX / rem) * take;
+        float stepY = (rSwipeRemY / rem) * take;
+        rSwipeRemX -= stepX;
+        rSwipeRemY -= stepY;
         float rad = Math.max(1f, floatR[1]);
-        float[] v = StickFloat.swipe(leadX, leadY, 16L, rad, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(stepX, stepY, 16L, rad, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
