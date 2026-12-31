@@ -183,6 +183,7 @@ public final class TouchPage extends Activity {
         feel.addView(rightStickView);
         feel.addView(toggle("controller", "Invert right stick up / down", "Up looks down in games", "invert_y", ControllerSettings.INVERT).view);
         feel.addView(toggle("controller", "Invert right stick left / right", "Left looks right in games", "invert_x", ControllerSettings.INVERT).view);
+        feel.addView(slider("motion", "Right-stick swipe vertical ratio", "swipe_vert", 1.35f, 75, 175));
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
 
         LinearLayout fpsFeatures = card(content, "Shooter");

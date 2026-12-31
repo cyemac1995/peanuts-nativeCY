@@ -27,8 +27,8 @@ final class StickFloat {
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
     static final float SWIPE_SCALE = 0.16f;
-    /** 16% radial deadzone floor (clears Switch ~15% inner deadzone immediately on 1px slow drags) */
-    static final float SWIPE_DEADZONE = 0.16f;
+    /** 18% radial deadzone floor (clears Switch ~15-18% inner deadzones on ultra-slow CODM walking turns) */
+    static final float SWIPE_DEADZONE = 0.18f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -76,16 +76,20 @@ final class StickFloat {
      *  in a 60 Hz frame at that speed / (SWIPE_SCALE × r), r the stick's radius. By speed, not by event: a 120 Hz screen gives events half as long, and one that comes
      *  late (a busy UI thread) holds more movement, and the tilt is the same. After a rest the time counts from when the stick went back to its centre */
     static float[] swipe(float dx, float dy, long ms, float r, float sens) {
-        // Boost vertical pitch by 1.45x to match horizontal yaw speed in Switch shooters
-        float ady = dy * 1.45f;
+        return swipe(dx, dy, ms, r, sens, 1.35f);
+    }
+
+    static float[] swipe(float dx, float dy, long ms, float r, float sens, float vertRatio) {
+        // Vertical ratio scales pitch and automatically aligns all 360-degree diagonal angles and deadzones
+        float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
-        if (dist < 0.05f) return new float[] {0f, 0f};
+        if (dist < 0.02f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
-        // Purely linear response (no acceleration curve) capped at 0.84f (below game turn-boost spikes) so slow, fast, and fastest swipes turn the exact same angle
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        float diagBoost = 1f + 0.28f * (2f * Math.abs(nx) * Math.abs(ny));
+        // Automatic 360-degree squircle diagonal compensation tied to the calibrated (nx, ny) vector
+        float diagBoost = 1f + 0.22f * (2f * Math.abs(nx) * Math.abs(ny));
         float out = Math.min(0.84f, (SWIPE_DEADZONE + (0.84f - SWIPE_DEADZONE) * raw) * diagBoost);
         return new float[] {Math.max(-1f, Math.min(1f, nx * out)), Math.max(-1f, Math.min(1f, ny * out))};
     }

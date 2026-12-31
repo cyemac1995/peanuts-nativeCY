@@ -210,6 +210,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         hideAfter = p.getInt(own(p, "hide_after"), ControllerSettings.HIDE_AFTER);
         beside = p.getBoolean(own(p, "beside"), ControllerSettings.BESIDE);
         swipeSens = p.getFloat(own(p, "swipe"), ControllerSettings.SWIPE);
+        swipeVertRatio = p.getFloat(own(p, "swipe_vert"), 1.35f);
         boolean prevTgyro = touchGyro;
         java.io.File dir = getContext().getFilesDir();
         String gKey = titleId == null ? null : ControllerSettings.gameKey("touch_gyro", titleId);
@@ -364,6 +365,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     }
 
     private float swipeSens = ControllerSettings.SWIPE;
+    private float swipeVertRatio = 1.35f;
     private boolean touchGyro;         // 1:1 touch swipe -> SixAxis gyro (disabled by default)
     private java.util.Set<String> gyroButtons = parseGyroButtons(DEFAULT_GYRO_BTNS);
     private int gyroPtrId = -1;
@@ -392,17 +394,17 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
         rSwipeRemX -= stepX;
         rSwipeRemY -= stepY;
-        // Fast-attack 70/30 blend: responds immediately on frame 1 of slow CODM drags while still bridging 1px digitizer gaps
-        rSwipeSmoothX = rSwipeSmoothX * 0.30f + stepX * 0.70f;
-        rSwipeSmoothY = rSwipeSmoothY * 0.30f + stepY * 0.70f;
-        if (rem < 0.05f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.06f) {
+        // Instant frame-1 attack + 55/45 hold blend so ultra-slow CODM walking turns never dip between 1px digitizer ticks
+        if (rSwipeSmoothX == 0f && rSwipeSmoothY == 0f) { rSwipeSmoothX = stepX; rSwipeSmoothY = stepY; }
+        else { rSwipeSmoothX = rSwipeSmoothX * 0.55f + stepX * 0.45f; rSwipeSmoothY = rSwipeSmoothY * 0.55f + stepY * 0.45f; }
+        if (rem < 0.02f && Math.hypot(rSwipeSmoothX, rSwipeSmoothY) < 0.03f) {
             rSwipeRemX = rSwipeRemY = rSwipeSmoothX = rSwipeSmoothY = 0f;
             give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
             return;
         }
         float rad = Math.max(1f, floatR[1]);
-        float[] v = StickFloat.swipe(rSwipeSmoothX, rSwipeSmoothY, 8L, rad, swipeSens);
+        float[] v = StickFloat.swipe(rSwipeSmoothX, rSwipeSmoothY, 8L, rad, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
