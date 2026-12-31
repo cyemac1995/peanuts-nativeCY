@@ -231,8 +231,22 @@ public final class TouchPage extends Activity {
             gyroBtnsRow.view.setClickable(swipeBtnsOn);
             gyroBtnsRow.view.setAlpha(swipeBtnsOn ? 1.0f : 0.4f);
         };
+        phoneGyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
+            SharedPreferences.Editor ed = prefs().edit().putBoolean(k("phone_gyro"), on);
+            if (titleId == null) {
+                for (String key : new ArrayList<>(prefs().getAll().keySet()))
+                    if (key.startsWith("phone_gyro@")) ed.remove(key);
+            }
+            ed.commit();
+            preview.reload();
+        });
         tgyroRow.toggle.setOnCheckedChangeListener((b, on) -> {
-            prefs().edit().putBoolean(k("touch_gyro"), on).putBoolean(k("phone_gyro"), !on).commit();
+            SharedPreferences.Editor ed = prefs().edit().putBoolean(k("touch_gyro"), on).putBoolean(k("phone_gyro"), !on);
+            if (titleId == null) {
+                for (String key : new ArrayList<>(prefs().getAll().keySet()))
+                    if (key.startsWith("phone_gyro@")) ed.remove(key);
+            }
+            ed.commit();
             phoneGyroRow.toggle.setChecked(!on);
             try {
                 if (titleId == null) {

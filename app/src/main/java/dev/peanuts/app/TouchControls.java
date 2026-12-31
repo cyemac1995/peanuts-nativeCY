@@ -269,6 +269,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         if (layoutChanged || sticksChanged || touchGyro != touchGyroBefore || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         if (input) Native.touchInvert(invert);
         setTouchGyroActive(touchGyro && active());
+        if (onPhoneGyroChanged != null) onPhoneGyroChanged.run();
         scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
     }
