@@ -66,7 +66,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     // DM_BTN_* of the D-pad (engine/host/dm_input.h, nn::hid::NpadButton order; ControlsDoc.PRESS has them all)
     private static final long LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15;
     private static final int BUTTON = 0, STICK = 1, DPAD = 2, MAX = 24;   // input_map.h NXT_*, NXT_MAX
-    private static final int HOME = 3, CAPTURE = 4, ALL = MAX + 2;   // Home and Capture (and the timed buttons): the launcher's own, after the host's controls, never sent to it
+    private static final int HOME = 3, CAPTURE = 4, AIM_TOGGLE = 5, ALL = MAX + 3;   // Home, Capture, and Swipe/Gyro toggle: the launcher's own, never sent to host
     private static final int SHAPE_ROUND = 0, SHAPE_SHOULDER = 1;
 
     private final boolean input;   // the host takes touches (nxhost_input_touch)
@@ -419,7 +419,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Execute swipe displacement immediately in-frame (no multi-frame post-swipe analog spinning)
+            // Execute swipe displacement synchronously on every touch event (zero 16ms phase-beat judder, just like Touch-Gyro)
             float maxStep = 140f * Math.max(0.25f, swipeSens);
             take = Math.min(rem, maxStep);
             float stepX = (rSwipeRemX / rem) * take;
@@ -431,16 +431,16 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 rSwipeVecX = uX;
                 rSwipeVecY = uY;
             } else {
-                rSwipeVecX = rSwipeVecX * 0.72f + uX * 0.28f;
-                rSwipeVecY = rSwipeVecY * 0.72f + uY * 0.28f;
+                rSwipeVecX = rSwipeVecX * 0.50f + uX * 0.50f;
+                rSwipeVecY = rSwipeVecY * 0.50f + uY * 0.50f;
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.72f + take * 0.28f);
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.35f + take * 0.65f);
             take = rSwipeLastTake;
-        } else if (rSwipeLastTake > 0.06f) {
-            // 0.72/0.28 low-pass filter + smooth 0.80 decay: eliminates 1px digitizer jitter even at high in-game sensitivity
-            rSwipeLastTake *= 0.80f;
+        } else if (rSwipeLastTake > 0.18f) {
+            // Fast 8ms (125Hz) bridge: keeps 60fps frames fed smoothly without multi-frame lag or beat judder
+            rSwipeLastTake *= 0.65f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
@@ -448,12 +448,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (tried != null) poll();
             return;
         }
-        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 16L, physRef, swipeSens, swipeVertRatio);
+        float[] v = StickFloat.swipe(rSwipeVecX * take, rSwipeVecY * take, 12L, physRef, swipeSens, swipeVertRatio);
         float tx = waitX[1] + floatDx[1] + v[0] * 0.8f * rad;
         float ty = waitY[1] + floatDy[1] - v[1] * 0.8f * rad;
         give(MotionEvent.ACTION_MOVE, floatId[1], tx / w, ty / h, 0);
         if (tried != null) poll();
-        postDelayed(rSwipeTick, 16L);
+        postDelayed(rSwipeTick, 8L);
     }
     // Auto-ADS on ZR (presses ZL first, waits autoAdsDelayMs, then fires ZR; fires instantly if ZL is already held manually)
     private boolean autoAdsZr;
@@ -502,6 +502,25 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     private void setTouchGyroActive(boolean on) {
         if (!host) return;
         try { Native.touchGyroActive(on); } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    /** Syncs 1:1 Touch-Gyro state across per-game prefs, global prefs, and marker files so TouchPage Settings stays in sync */
+    private void syncTouchGyro(boolean on) {
+        touchGyro = on;
+        SharedPreferences.Editor ed = prefs().edit().putBoolean("touch_gyro", on);
+        if (titleId != null) ed.putBoolean(ControllerSettings.gameKey("touch_gyro", titleId), on);
+        ed.commit();
+        try {
+            java.io.File dir = getContext().getFilesDir();
+            if (titleId != null) {
+                java.io.File gOn = new java.io.File(dir, "touch_gyro_" + titleId + ".on"), gOff = new java.io.File(dir, "touch_gyro_" + titleId + ".off");
+                if (on) { if (gOff.exists()) gOff.delete(); gOn.createNewFile(); }
+                else { if (gOn.exists()) gOn.delete(); gOff.createNewFile(); }
+            }
+            java.io.File fOn = new java.io.File(dir, "touch_gyro.on");
+            if (on) fOn.createNewFile(); else if (fOn.exists()) fOn.delete();
+        } catch (java.io.IOException ignored) {}
+        setTouchGyroActive(on && active());
     }
 
     private void apply() {
@@ -706,7 +725,7 @@ void releaseTimed() {
             if (!ControlsDoc.STICK.equals(c.kind)) continue;
             boolean right = c.id.equals("stick_r");
             if (!placed) c.mode = stickMode(getContext(), right);   // a screen without a layout: Settings' Left stick / Right stick
-            String gm = titleId == null ? null : prefs().getString(ControllerSettings.gameKey(right ? "stick_r" : "stick_l", titleId), null);   // the game's own: over any layout's
+            String gm = (titleId == null || editing) ? null : prefs().getString(ControllerSettings.gameKey(right ? "stick_r" : "stick_l", titleId), null);
             smode[right ? 1 : 0] = (right && touchGyro && !editing) ? StickFloat.FIXED : StickFloat.mode(gm != null ? gm : c.mode);
         }
         sticksRead = sticksNow();
@@ -716,11 +735,13 @@ void releaseTimed() {
         for (int pass = 0; pass < 2; pass++) {   // the host's controls first, then Home, Capture and the timed buttons
             for (int i = 0; i < list.size(); i++) {
                 ControlsDoc.Control c = list.get(i);
-                if (at[2][i] <= 0 || (c.host() && !c.timed()) == (pass == 1)) continue;   // hidden
+                boolean isAimToggle = "aim_toggle".equals(c.id);
+                if (at[2][i] <= 0 || (c.host() && !c.timed() && !isAimToggle) == (pass == 1)) continue;   // hidden
                 int k = ControlsDoc.STICK.equals(c.kind) ? STICK : ControlsDoc.DPAD.equals(c.kind) ? DPAD : ControlsDoc.HOME.equals(c.kind) ? HOME
-                        : ControlsDoc.CAPTURE.equals(c.kind) ? CAPTURE : BUTTON;
+                        : ControlsDoc.CAPTURE.equals(c.kind) ? CAPTURE : isAimToggle ? AIM_TOGGLE : BUTTON;
                 int sh = c.id.equals("zl") || c.id.equals("l") || c.id.equals("zr") || c.id.equals("r") ? SHAPE_SHOULDER : SHAPE_ROUND;
-                int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], ControlsDoc.label(c));
+                String lbl = isAimToggle ? (touchGyro ? "Gyro" : "Swipe") : ControlsDoc.label(c);
+                int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], lbl);
                 if (j >= 0) src[j] = i;
                 if (j >= 0 && k == DPAD && ControlsDoc.CROSS.equals(c.style)) { padArm[j] = c.arm; padWide[j] = c.wide; padTall[j] = c.tall; padCentre[j] = c.centre; }
                 if (j >= 0 && c.timed()) timedBits |= c.allBits();
@@ -781,6 +802,7 @@ void releaseTimed() {
             case "dpad": return "D-pad";
             case "home": return "Home";
             case "capture": return "Capture";
+            case "aim_toggle": return "Swipe / Gyro";
             default: return ControlsDoc.label(c);
         }
     }
@@ -1228,7 +1250,12 @@ void releaseTimed() {
     /** The editor's controls into the layout it edits (This game: the game's own; All games, or no game: all games'), once anything was changed */
     private void saveEdits() {
         if (editor == null || !editor.changed()) return;
-        if (forGame && gameKey != null) saveGame(editor.controls()); else saveScreen(editor.controls());
+        if (forGame && gameKey != null) {
+            prefs().edit().remove(ControllerSettings.gameKey("stick_l", titleId)).remove(ControllerSettings.gameKey("stick_r", titleId)).commit();
+            saveGame(editor.controls());
+        } else {
+            saveScreen(editor.controls());
+        }
     }
 
     /** Pixels per layout unit at size 1: the overall size, and with Fit to screen on a short screen (under 340 units high) everything shrinks with it */
@@ -1373,11 +1400,25 @@ void releaseTimed() {
             case 3: editor.reset(s, getWidth() >= getHeight()); break;
             case 4: editor.cancelBar(); break;
             case 6:
-                if (ControlsDoc.STICK.equals(editor.get(s).kind)) editor.nextMode(s);
+                if (ControlsDoc.STICK.equals(editor.get(s).kind)) {
+                    editor.nextMode(s);
+                    if ("stick_r".equals(editor.get(s).id) && StickFloat.mode(editor.get(s).mode) == StickFloat.SWIPE && touchGyro) {
+                        syncTouchGyro(false);
+                    }
+                }
                 else if (ControlsDoc.DPAD.equals(editor.get(s).kind)) editor.nextStyle(s);
                 else pressesDialog(name(editor.get(s)), editor.get(s).presses, got -> timing(() -> editor.setPresses(s, got)));
                 break;
-            case 9: modeDialog(s); break;
+            case 9:
+                if (ControlsDoc.STICK.equals(editor.get(s).kind) && "stick_r".equals(editor.get(s).id)) {
+                    boolean nextGyro = !touchGyro;
+                    syncTouchGyro(nextGyro);
+                    editor.begin();
+                    editor.get(s).mode = nextGyro ? "fixed" : "swipe";
+                } else {
+                    modeDialog(s);
+                }
+                break;
             case 7: lookDialog(s); break;
             case 8: shapeDialog(s); break;
             default: editor.okBar();
@@ -1490,13 +1531,33 @@ void releaseTimed() {
                 .setNeutralButton("Show all", (d, w) -> { step.run(); editor.showAll(); relayout(); saveEdits(); })
                 .setPositiveButton("Done", null)
                 .setOnDismissListener(d -> { if (closed != null) closed.run(); });
-        if (closed == null)   // in the editor: a button of your own, in the middle, pressing what you pick
-            b.setNegativeButton("Add a button", (d, w) -> pressesDialog("Add a button", null, got -> {
-                editor.begin();
-                if (editor.add(got, 0.5f, 0.5f) < 0) { editor.undo(); full(); return; }
-                relayout(); saveEdits();
-                note("on-screen controls: a button of your own pressing " + got);
-            }));
+        if (closed == null)   // in the editor: a button of your own, or the Swipe / Gyro quick-switch button
+            b.setNegativeButton("Add a button", (d, w) -> {
+                String[] addChoices = {"Controller button…", "Swipe / Gyro toggle button"};
+                new dev.peanuts.ui.Sheet(getContext()).setTitle("Add to layout").setItems(addChoices, (d2, which) -> {
+                    if (which == 1) {
+                        for (ControlsDoc.Control existing : editor.controls()) if ("aim_toggle".equals(existing.id)) {
+                            editor.begin();
+                            existing.shown = true;
+                            relayout(); saveEdits();
+                            return;
+                        }
+                        editor.begin();
+                        ControlsDoc.Control c = new ControlsDoc.Control();
+                        c.id = "aim_toggle"; c.kind = ControlsDoc.BUTTON; c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
+                        editor.controls().add(c);
+                        relayout(); saveEdits();
+                        note("on-screen controls: added Swipe / Gyro toggle button");
+                    } else {
+                        pressesDialog("Add a button", null, got -> {
+                            editor.begin();
+                            if (editor.add(got, 0.5f, 0.5f) < 0) { editor.undo(); full(); return; }
+                            relayout(); saveEdits();
+                            note("on-screen controls: a button of your own pressing " + got);
+                        });
+                    }
+                }).show();
+            });
         b.show();
     }
 
@@ -1771,9 +1832,22 @@ void releaseTimed() {
                     held[own] = ownPtr.containsValue(own); invalidate();   // a second finger may still be on it
                     if (kind[own] == BUTTON) { if (!held[own]) { timed.release(own); runTimed(); } }
                     else if (ownHit(e.getX(i), e.getY(i)) == own) {
-                        note("on-screen controls: " + (kind[own] == HOME ? "Home" : "Capture") + " pressed");
-                        Runnable r0 = kind[own] == HOME ? onHome : onCapture;
-                        if (r0 != null) r0.run();
+                        if (kind[own] == AIM_TOGGLE) {
+                            boolean nextGyro = !touchGyro;
+                            syncTouchGyro(nextGyro);
+                            String nextStick = nextGyro ? "fixed" : "swipe";
+                            for (ControlsDoc.Control c : list) if ("stick_r".equals(c.id)) c.mode = nextStick;
+                            if (game != null && game.screens.containsKey(prof)) saveGame(list);
+                            else if (doc.screens.containsKey(prof)) saveScreen(list);
+                            if (titleId != null) prefs().edit().putString(ControllerSettings.gameKey("stick_r", titleId), nextStick).commit();
+                            else stickMode(getContext(), true, nextStick);
+                            note("on-screen controls: switched aim mode to " + (nextGyro ? "Touch-Gyro" : "Right-Stick Swipe"));
+                            relayout();
+                        } else {
+                            note("on-screen controls: " + (kind[own] == HOME ? "Home" : "Capture") + " pressed");
+                            Runnable r0 = kind[own] == HOME ? onHome : onCapture;
+                            if (r0 != null) r0.run();
+                        }
                     }
                     scheduleHide();
                     return true;
@@ -1885,6 +1959,7 @@ void releaseTimed() {
                 for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb, ControlsDoc.CROSS.equals(list.get(src[i]).style), padArm[i], padWide[i], padTall[i]);
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
+            else if (kind[i] == AIM_TOGGLE) painter.button(c, "aim_toggle", cx[i], cy[i], r[i], touchGyro ? "Gyro" : "Swipe", true, touchGyro || held[i], rgb);
             else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0 || zrBtnIdx == i || (ct.toggle ? timed.on(i) : held[i]), rgb);   // a toggle is lit while it is on
         }
         if (leftAutoRun && autoRunShown && !editing) {
@@ -1993,19 +2068,23 @@ void releaseTimed() {
         fill.setColor(Color.argb(120, 255, 255, 255)); c.drawRoundRect(slider, 3 * u, 3 * u, fill);
         fill.setColor(Color.rgb(255, 210, 60)); rect.set(slider.left, slider.top, tx0, slider.bottom); c.drawRoundRect(rect, 3 * u, 3 * u, fill);
         c.drawCircle(tx0, slider.centerY(), 10 * u, fill);
-        boolean st = ControlsDoc.STICK.equals(ctl.kind), bt = ControlsDoc.BUTTON.equals(ctl.kind), dp = ControlsDoc.DPAD.equals(ctl.kind);   // a stick's bar has
+        boolean aimBtn = "aim_toggle".equals(ctl.id);
+        boolean st = ControlsDoc.STICK.equals(ctl.kind), bt = ControlsDoc.BUTTON.equals(ctl.kind) && !aimBtn, dp = ControlsDoc.DPAD.equals(ctl.kind);   // a stick's bar has
+        boolean rStick = st && "stick_r".equals(ctl.id);
         boolean cross = dp && ControlsDoc.CROSS.equals(ctl.style);
-        int[] row = cross ? new int[] {6, 8, 7, 2, 3, 4, 5} : bt ? new int[] {6, 9, 7, 2, 3, 4, 5} : st || dp ? new int[] {6, 7, 2, 3, 4, 5} : new int[] {7, 2, 3, 4, 5};   // its Mode first (a tap: the next), a button's Presses and Mode, the D-pad's style (a cross: its Shape)
+        int[] row = cross ? new int[] {6, 8, 7, 2, 3, 4, 5} : (bt || rStick) ? new int[] {6, 9, 7, 2, 3, 4, 5} : st || dp ? new int[] {6, 7, 2, 3, 4, 5} : new int[] {7, 2, 3, 4, 5};   // its Mode first (a tap: the next), a button's Presses and Mode, the D-pad's style (a cross: its Shape)
         if (!cross) barBtn[8].setEmpty();
         float y2 = y1 + rowH + pad, bwn = (bw - 2 * pad - (row.length - 1) * gap) / row.length;
         if (!st && !bt && !dp) barBtn[6].setEmpty();
-        if (!bt) barBtn[9].setEmpty();
+        if (!bt && !rStick) barBtn[9].setEmpty();
         for (int k = 0; k < row.length; k++) {
             int b = row[k];
             float x = left + pad + k * (bwn + gap);
             barBtn[b].set(x, y2, x + bwn, y2 + rowH);
-            String lb = b == 6 ? (st ? STICK_NAMES[StickFloat.mode(ctl.mode)] : dp ? (ControlsDoc.CROSS.equals(ctl.style) ? "Cross" : "Round") : "Presses") : b == 2 && ctl.id.startsWith("extra") ? "Remove" : BAR[b];   // a button of your own goes
-            drawButton(c, barBtn[b], lb, b == 5 ? 2 : 0, u);
+            String lb = b == 6 ? (st ? STICK_NAMES[StickFloat.mode(ctl.mode)] : dp ? (ControlsDoc.CROSS.equals(ctl.style) ? "Cross" : "Round") : "Presses")
+                    : b == 9 && rStick ? (touchGyro ? "Gyro On" : "Gyro Off")
+                    : b == 2 && (ctl.id.startsWith("extra") || aimBtn) ? "Remove" : BAR[b];   // a button of your own goes
+            drawButton(c, barBtn[b], lb, b == 5 ? 2 : (b == 9 && rStick && touchGyro) ? 1 : 0, u);
         }
         return top > m ? m + 22 * u : bar.bottom + 22 * u;
     }
