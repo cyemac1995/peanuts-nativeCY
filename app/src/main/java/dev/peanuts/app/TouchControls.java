@@ -415,7 +415,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             return;
         }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
-        float maxStep = 28f * Math.max(0.25f, swipeSens);
+        float maxStep = 95f * Math.max(0.25f, swipeSens);
         float take = Math.min(rem, maxStep);
         float stepX = rem > 0.001f ? (rSwipeRemX / rem) * take : 0f;
         float stepY = rem > 0.001f ? (rSwipeRemY / rem) * take : 0f;
@@ -2019,6 +2019,10 @@ void releaseTimed() {
     void opacityPct(int v) { opacity = v / 100f; invalidate(); save(true, false); }
     int sizePct() { return Math.round(scale * 100); }
     void sizePct(int v) { scale = v / 100f; relayout(); save(false, true); }
+    int swipePct() { return Math.round(swipeSens * 100); }
+    void swipePct(int v) { swipeSens = Math.max(0.25f, v / 100f); prefs().edit().putFloat(ControllerSettings.gameKey("swipe", titleId), swipeSens).commit(); }
+    int swipeVertPct() { return Math.round(swipeVertRatio * 100); }
+    void swipeVertPct(int v) { swipeVertRatio = Math.max(0.25f, v / 100f); prefs().edit().putFloat(ControllerSettings.gameKey("swipe_vert", titleId), swipeVertRatio).commit(); }
     static void showLog(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("log", on).commit(); }
 
     /** Whether GameActivity keeps the newest log lines over the picture once the game draws (off by default; the settings dialog's last box) */
