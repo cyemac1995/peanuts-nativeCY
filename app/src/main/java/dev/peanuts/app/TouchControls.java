@@ -424,19 +424,18 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float leadX, leadY;
         if (take > 0.001f) {
             rSwipeHoldTicks = 4;   // bridge up to 4 frames (~64ms) across slow 1px touch intervals without stutter
-            boolean reversal = (stepX * rSwipeSmoothX < 0f) || (stepY * rSwipeSmoothY < 0f);
-            if ((rSwipeSmoothX == 0f && rSwipeSmoothY == 0f) || reversal) {
-                rSwipeSmoothX = stepX;
-                rSwipeSmoothY = stepY;
-            } else {
-                rSwipeSmoothX = rSwipeSmoothX * 0.72f + stepX * 0.28f;
-                rSwipeSmoothY = rSwipeSmoothY * 0.72f + stepY * 0.28f;
-            }
-            // Apply derivative phase-lead only on fast flicks (>6px) or direction reversals—never pulse slow 1px pans
-            float dX = stepX - rSwipePrevX, dY = stepY - rSwipePrevY;
-            boolean fastOrRev = reversal || take > 6f;
-            leadX = rSwipeSmoothX + (fastOrRev ? 0.30f * dX : 0f);
-            leadY = rSwipeSmoothY + (fastOrRev ? 0.30f * dY : 0f);
+            float prevMag = (float) Math.hypot(rSwipeSmoothX, rSwipeSmoothY);
+            float dot = prevMag > 0.001f ? ((stepX * rSwipeSmoothX + stepY * rSwipeSmoothY) / (take * prevMag)) : 1f;
+            boolean sharpTurn = dot < 0.25f;   // only reset filter on sharp >75-degree reversals, never during smooth 360-degree circles
+            float smoothMag = (prevMag == 0f || sharpTurn) ? take : (prevMag * 0.70f + take * 0.30f);
+            // Apply derivative phase-lead on fast flicks (>6px) or sharp direction reversals while keeping exact 360-degree angle
+            float dMag = take - (float) Math.hypot(rSwipePrevX, rSwipePrevY);
+            float outMag = smoothMag + ((sharpTurn || take > 6f) ? 0.30f * dMag : 0f);
+            float dirX = stepX / take, dirY = stepY / take;
+            rSwipeSmoothX = dirX * smoothMag;
+            rSwipeSmoothY = dirY * smoothMag;
+            leadX = dirX * Math.max(0.05f, outMag);
+            leadY = dirY * Math.max(0.05f, outMag);
             rSwipePrevX = stepX;
             rSwipePrevY = stepY;
         } else if (rSwipeHoldTicks > 0) {

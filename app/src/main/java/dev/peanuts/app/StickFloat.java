@@ -26,7 +26,7 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.045f;
+    static final float SWIPE_SCALE = 0.115f;
     /** 17% radial deadzone floor (clears Switch ~15-17% inner deadzones cleanly on slow CODM walking pans) */
     static final float SWIPE_DEADZONE = 0.17f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
@@ -80,7 +80,7 @@ final class StickFloat {
     }
 
     static float[] swipe(float dx, float dy, long ms, float r, float sens, float vertRatio) {
-        // Vertical ratio scales pitch and automatically aligns all 360-degree diagonal angles and deadzones
+        // Vertical ratio scales pitch and automatically aligns all 360-degree diagonal angles and axial deadzones
         float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
         if (dist < 0.02f) return new float[] {0f, 0f};
@@ -88,10 +88,16 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Automatic 360-degree squircle diagonal compensation tied to the calibrated (nx, ny) vector
-        float diagBoost = 1f + 0.22f * (2f * Math.abs(nx) * Math.abs(ny));
-        float out = Math.min(0.84f, (SWIPE_DEADZONE + (0.84f - SWIPE_DEADZONE) * raw) * diagBoost);
-        return new float[] {Math.max(-1f, Math.min(1f, nx * out)), Math.max(-1f, Math.min(1f, ny * out))};
+        // Map circular direction toward a squircle (1 / max(|nx|, |ny|)) so 360-degree diagonals match cardinal turn speed
+        float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
+        float squircle = maxAxis > 0.001f ? (1f + 0.72f * ((1f / maxAxis) - 1f)) : 1f;
+        float mag = SWIPE_DEADZONE + (0.84f - SWIPE_DEADZONE) * raw;
+        float ox = nx * mag * squircle;
+        float oy = ny * mag * squircle;
+        // Clear per-axis axial deadzones on diagonals so minor X/Y components respond immediately at every angle
+        if (Math.abs(nx) > 0.12f && Math.abs(ox) < 0.14f) ox = Math.copySign(0.14f, nx);
+        if (Math.abs(ny) > 0.12f && Math.abs(oy) < 0.14f) oy = Math.copySign(0.14f, ny);
+        return new float[] {Math.max(-0.88f, Math.min(0.88f, ox)), Math.max(-0.88f, Math.min(0.88f, oy))};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
