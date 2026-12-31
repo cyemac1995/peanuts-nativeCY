@@ -26,9 +26,9 @@ final class StickFloat {
     static final String[] MODES = {"fixed", "floating", "hidden", "swipe"};
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
-    static final float SWIPE_SCALE = 0.024f;
-    /** 12% linear axial deadzone floor (matches active turn threshold for 1:1 nanometer-to-angle mouse feel) */
-    static final float SWIPE_DEADZONE = 0.12f;
+    static final float SWIPE_SCALE = 0.025f;
+    /** 14% smooth axial deadzone lift (clears game per-axis deadzones on shallow 360-degree diagonals with zero staircase steps) */
+    static final float SWIPE_DEADZONE = 0.14f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -80,7 +80,7 @@ final class StickFloat {
     }
 
     static float[] swipe(float dx, float dy, long ms, float r, float sens, float vertRatio) {
-        // Vertical ratio scales pitch; 0.0001px (~6nm) threshold locks camera to sub-pixel thumb shifts
+        // Vertical ratio scales pitch; smooth per-axis deadzone lift ensures shallow 360-degree diagonals never snap to cardinal axes
         float ady = dy * Math.max(0.25f, vertRatio);
         float dist = (float) Math.hypot(dx, ady);
         if (dist < 0.0001f) return new float[] {0f, 0f};
@@ -88,11 +88,15 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Direct 1:1 nanometer-to-angle linear mapping [0..1] -> [0.12..0.85]: zero analog ramp, zero drift
-        float maxOut = 0.85f, floor = SWIPE_DEADZONE;
-        float ax = Math.abs(nx) > 0.02f ? Math.copySign(floor + (maxOut - floor) * Math.abs(nx) * raw, nx) : 0f;
-        float ay = Math.abs(ny) > 0.02f ? Math.copySign(floor + (maxOut - floor) * Math.abs(ny) * raw, ny) : 0f;
-        return new float[] {Math.max(-maxOut, Math.min(maxOut, ax)), Math.max(-maxOut, Math.min(maxOut, ay))};
+        // Continuous squircle + smooth linear per-axis axial deadzone lift [0.14..1.00] so minor diagonal axes clear UE4/Switch deadzones
+        float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
+        float squircle = maxAxis > 0.001f ? (1f + 0.30f * ((1f / maxAxis) - 1f)) : 1f;
+        float cx = Math.max(-1f, Math.min(1f, nx * raw * squircle));
+        float cy = Math.max(-1f, Math.min(1f, ny * raw * squircle));
+        float floor = SWIPE_DEADZONE;
+        float ax = Math.abs(nx) > 0.03f ? Math.copySign(floor + (1f - floor) * Math.abs(cx), nx) : 0f;
+        float ay = Math.abs(ny) > 0.03f ? Math.copySign(floor + (1f - floor) * Math.abs(cy), ny) : 0f;
+        return new float[] {Math.max(-1f, Math.min(1f, ax)), Math.max(-1f, Math.min(1f, ay))};
     }
 
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
