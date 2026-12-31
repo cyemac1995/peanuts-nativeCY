@@ -436,10 +436,11 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.35f + take * 0.65f);
-        } else if (rSwipeLastTake > 0.35f) {
-            // Single-frame (16ms) anti-chop bridge: prevents stutter on slow pans without trailing analog spin on stop
-            rSwipeLastTake *= 0.40f;
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.72f + take * 0.28f);
+            take = rSwipeLastTake;
+        } else if (rSwipeLastTake > 0.06f) {
+            // 0.72/0.28 low-pass filter + smooth 0.80 decay: eliminates 1px digitizer jitter even at high in-game sensitivity
+            rSwipeLastTake *= 0.80f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
