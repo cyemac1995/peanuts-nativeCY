@@ -1029,6 +1029,11 @@ void releaseTimed() {
         if (s == null) return all ? new ControlsDoc() : null;
         try { return ControlsDoc.read(s); }
         catch (IllegalArgumentException e) {
+            if (s.contains("extra8")) try {
+                ControlsDoc fixed = ControlsDoc.read(s.replaceAll("(?m)^(extra8\\b(?:(?!presses=).)*)$", "$1 presses=A"));
+                prefs().edit().putString(key, fixed.write()).commit();
+                return fixed;
+            } catch (IllegalArgumentException ignored) {}
             if (!all) {
                 note("on-screen controls: the saved layout " + key + " cannot be read (" + e.getMessage() + "): the layout for all games is used");
                 return null;
@@ -1555,7 +1560,7 @@ void releaseTimed() {
                         }
                         editor.begin();
                         ControlsDoc.Control c = new ControlsDoc.Control();
-                        c.id = "extra8"; c.kind = ControlsDoc.BUTTON; c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
+                        c.id = "extra8"; c.kind = ControlsDoc.BUTTON; c.presses = java.util.Collections.singletonList("A"); c.x = 0.5f; c.y = 0.25f; c.size = 0.9f; c.shown = true;
                         editor.controls().add(c);
                         relayout(); saveEdits();
                         note("on-screen controls: added Swipe / Gyro toggle button");

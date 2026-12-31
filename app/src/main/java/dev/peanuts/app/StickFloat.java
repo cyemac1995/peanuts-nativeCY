@@ -27,8 +27,8 @@ final class StickFloat {
     // shortcut: a fixed scale; a finger moving one stick radius in about 100 ms (0.15 radii a 16 ms frame) tilts it fully at sensitivity 1, change it if swipes
     // feel slow or jumpy on most phones
     static final float SWIPE_SCALE = 0.022f;
-    /** 18% tapered axial deadzone floor (clears UE4/Switch per-axis deadzones above 3.4 deg so shallow diagonals never stair-step) */
-    static final float SWIPE_DEADZONE = 0.18f;
+    /** 19% additive tapered axial deadzone floor (clears UE4/Switch per-axis deadzones above 2.8 deg with zero stair-stepping) */
+    static final float SWIPE_DEADZONE = 0.19f;
     /** The time SWIPE_SCALE is measured over: a frame at 60 Hz, in ms */
     static final float SWIPE_FRAME_MS = 1000 / 60f;
     /** The shortest time between two events swipe() counts: event times are whole ms, so a shorter one says little */
@@ -88,12 +88,13 @@ final class StickFloat {
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float raw = Math.min(1f, dist * k);
         float nx = dx / dist, ny = -ady / dist;
-        // Smooth 3.4-degree tapered axial deadzone lift: keeps minor diagonal axes steadily above game per-axis deadzones with zero stair-stepping
+        // Additive 2.8-degree tapered axial deadzone lift: ramps smoothly 0 -> 0.19 across 0..2.8 deg and clears game axial deadzones on every frame
         float floor = SWIPE_DEADZONE;
-        float bx = Math.min(1f, Math.abs(nx) / 0.06f);
-        float by = Math.min(1f, Math.abs(ny) / 0.06f);
-        float ax = (floor * bx + (1f - floor * bx) * raw) * nx;
-        float ay = (floor * by + (1f - floor * by) * raw) * ny;
+        float bx = Math.min(1f, Math.abs(nx) / 0.05f);
+        float by = Math.min(1f, Math.abs(ny) / 0.05f);
+        float fx = floor * bx, fy = floor * by;
+        float ax = Math.copySign(fx + (1f - fx) * Math.abs(nx) * raw, nx);
+        float ay = Math.copySign(fy + (1f - fy) * Math.abs(ny) * raw, ny);
         return new float[] {Math.max(-1f, Math.min(1f, ax)), Math.max(-1f, Math.min(1f, ay))};
     }
 
