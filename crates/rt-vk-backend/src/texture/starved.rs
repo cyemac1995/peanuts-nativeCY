@@ -6,14 +6,16 @@
 
 use super::Tex;
 use super::registry::again_without_image;
+use super::upload::UploadError;
 use rt_texture::cache::PnTexCache;
+use rt_texture::image::PnTexImg;
 use rt_texture::serial_map::{pn_tex_map_del, pn_tex_map_get};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 /// Frames until the next try.
 const WAIT: u64 = 60;
-/// More are not kept: a game that lost so many has other worries.
+/// Further interrupted uploads wait on the live images themselves.
 const MOST: usize = 1024;
 
 #[derive(Default)]
@@ -24,14 +26,18 @@ struct Starved {
 }
 
 impl Starved {
-    fn add(&mut self, serial: u64, frame: u64) {
-        if serial == 0 || self.serials.len() >= MOST || self.serials.contains(&serial) {
-            return;
+    fn add(&mut self, serial: u64, frame: u64) -> bool {
+        if self.serials.contains(&serial) {
+            return true;
+        }
+        if serial == 0 || self.serials.len() >= MOST {
+            return false;
         }
         if self.serials.is_empty() {
             self.again = frame + WAIT;
         }
         self.serials.push(serial);
+        true
     }
 
     /// Those to try again in `frame`.
@@ -48,13 +54,63 @@ static STARVED: Mutex<Starved> = Mutex::new(Starved {
     again: 0,
 });
 
+/// Keep the ordinary write scans from retrying a partial copy or publishing its stamp.
+const WAITING: u8 = 1;
+const INVALID: u8 = 2;
+const OVERFLOW: u8 = 3;
+
 impl Tex {
+    /// Only a temporary failure goes on the same list as a missing image.
+    #[cold]
+    pub(super) fn upload_failed(&self, im: &mut PnTexImg, error: UploadError) {
+        im.edged = 0;
+        im.sb_ok = 0;
+        im.upload_blocked = match error {
+            UploadError::Invalid => INVALID,
+            UploadError::NoMemory | UploadError::Interrupted => {
+                if self.starved(im.serial) {
+                    WAITING
+                } else if im.serial != 0 && im.lk.live_ix != 0 {
+                    OVERFLOW
+                } else {
+                    // Without a serial or a live slot, feed cannot find it to unblock it.
+                    0
+                }
+            }
+        };
+    }
+
     /// The texture `serial` got no memory for its image or its content.
     #[cold]
-    pub(super) fn starved(&self, serial: u64) {
+    pub(super) fn starved(&self, serial: u64) -> bool {
         let frame = self.frame();
         let mut list = STARVED.lock().unwrap_or_else(PoisonError::into_inner);
-        list.add(serial, frame);
+        list.add(serial, frame)
+    }
+
+    /// The cache is locked and `im` is live in it.
+    unsafe fn retry_upload(&self, c: *mut PnTexCache, im: *mut PnTexImg) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            if !(*im).par.is_null() || (*im).upload_blocked == INVALID {
+                return;
+            }
+            let waiting = (*im).upload_blocked != 0;
+            (*im).upload_blocked = 0;
+            if (*im).gpu_owned != 0 {
+                // Never overwrite GPU content directly. Recheck the fence and dirty pages.
+                if waiting {
+                    (*im).wbf_waiting = 1;
+                    (*c).wbf_wait = 1;
+                }
+            } else {
+                (*c).read_again(im);
+                if (*im).cpu_dirty == 0 {
+                    // Growing the redo list itself ran out of memory.
+                    self.upload_failed(&mut *im, UploadError::NoMemory);
+                }
+            }
+        }
     }
 
     /// The textures whose time has come are made or filled again at their next use; whether there were any.
@@ -73,6 +129,14 @@ impl Tex {
                 let Some(im) = pn_tex_map_get(&raw mut (*c).images, serial)
                     .as_ref()
                     .map(|e| e.im)
+                    .or_else(|| {
+                        // A shared image can outlive the serial it was made for.
+                        // Only look for it when due and the serial has gone.
+                        (*c).live()
+                            .iter()
+                            .copied()
+                            .find(|&im| (*im).serial == serial && (*im).upload_blocked == WAITING)
+                    })
                 else {
                     continue; // the game let it go
                 };
@@ -80,15 +144,29 @@ impl Tex {
                     again_without_image(serial);
                     pn_tex_map_del(&raw mut (*c).images, serial);
                     super::lifetime::bump_image_epoch();
-                } else if (*im).par.is_null() {
-                    (*c).read_again(im);
+                } else {
+                    self.retry_upload(c, im);
+                }
+            }
+        }
+        let mut count = due.len();
+        // Only a full batch can have overflow. Avoid allocating more memory just to wait.
+        if due.len() == MOST {
+            // SAFETY: the cache is locked. Retrying can grow redo but never changes the live list.
+            unsafe {
+                for i in 0..(*c).live().len() {
+                    let im = (*c).live()[i];
+                    if (*im).upload_blocked == OVERFLOW {
+                        self.retry_upload(c, im);
+                        count += 1;
+                    }
                 }
             }
         }
         if !due.is_empty() && SAID.fetch_add(1, Relaxed) < 16 {
             self.log(format!(
-                "{} textures that got no memory for their image or its content are tried again (first: serial {})",
-                due.len(),
+                "{} textures with missing images or interrupted uploads are tried again (first: serial {})",
+                count,
                 due[0]
             ));
         }
