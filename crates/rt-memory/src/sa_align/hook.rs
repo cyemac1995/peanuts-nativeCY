@@ -13,13 +13,13 @@
 //! It was the profile key `alloc_big_align` of those games and is now every game's default, so storage from the SDK's allocator
 //! gets the alignment its GPU address has on hardware whatever engine cuts it.
 
-use super::{PnSaResult, STATS, mode, pn_mem_sa_align_for};
+use super::{PnSaResult, STATS, mode, pn_mem_sa_align_for, resolve_profile_mode};
 use rt_config::log::log;
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::transmute;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
 unsafe extern "C" {
     // loader.c and hle.c; a module_t stays C's
@@ -50,14 +50,14 @@ static TAKEOVER: ForceEntry = ForceEntry {
     why: c"blocks of 64 KB and more 64 KB aligned for every game (a memory pool's GPU address on hardware, rt-memory sa_align.rs; DM_ALLOC_BIG_ALIGN=0 off), smaller ones passed straight to the SDK".as_ptr(),
 };
 
-static PROFILE_ON: AtomicBool = AtomicBool::new(false);
+static PROFILE_MODE: AtomicU32 = AtomicU32::new(0);
 
-/// Called before the modules are loaded, with the profile's `alloc_big_align`.
+/// Called before the modules are loaded, with the profile's `alloc_big_align` mode (`0` unset -> default on, `1` on, `2` off).
 ///
 /// C has to call something of this file: that takes it out of the archive, and the entry above with it.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_sa_init(profile_on: bool) {
-    PROFILE_ON.store(profile_on, SeqCst);
+pub extern "C" fn pn_mem_sa_init(profile_mode: u32) {
+    PROFILE_MODE.store(profile_mode, SeqCst);
 }
 
 type Allocate = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
@@ -117,7 +117,18 @@ impl Sdk {
             )
         };
         let env = rt_config::env_store::alloc_big_align();
-        let (on, why) = mode(env.map(CStr::to_bytes), PROFILE_ON.load(SeqCst));
+        let raw_mode = PROFILE_MODE.load(SeqCst);
+        let profile_mode = match env {
+            Some(v) if !v.is_empty() => raw_mode,
+            _ => {
+                let pp = rt_config::env_store::profile_path()
+                    .and_then(|s| s.to_str().ok())
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::Path::new);
+                resolve_profile_mode(raw_mode, pp)
+            }
+        };
+        let (on, why) = mode(env.map(CStr::to_bytes), profile_mode);
         log(format_args!(
             "StandardAllocator::Allocate: allocations ≥ 64 KB {} ({}; a memory pool's GPU address on hardware, see rt-memory sa_align.rs)",
             if on {

@@ -14,10 +14,10 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
 #define LOG(fmt, ...) ((void)fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__))
 #define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
 #define pn_env_get pn_rt_env_get
-typedef struct { const char *env; int profile_on, lacks, refuses; } setup;   // lacks: 1 the size functions, 2 the aligned Allocate, 4 the module
+typedef struct { const char *env; int profile_mode, lacks, refuses; } setup;   // lacks: 1 the size functions, 2 the aligned Allocate, 4 the module
 static const setup *now; static uint8_t image[3][64]; static module_t modules[3];
 static module_t *g_mod = modules; static int g_nmod;
-#define DM_GAME_ALLOC_BIG_ALIGN now->profile_on
+#define DM_GAME_ALLOC_BIG_ALIGN now->profile_mode
 
 static void *granted(int refused, size_t size) { return refused ? NULL : (void *)(uintptr_t)(0x4000000000ull + (rnd() % 1000 << 12) + (size & 0xf0)); }
 static void *allocate(void *heap, size_t size) { TRACE("a(%p,%zu) ", heap, size); return granted(now->refuses && rnd() % 5 == 0, size); }
@@ -59,7 +59,7 @@ static void script(int rust, const void *arg) {
     g_nmod = now->lacks & 4 ? 2 : 3;
     for (int i = 0; i < 3; i++) { strcpy(modules[i].name, names[i]); modules[i].base = image[i]; modules[i].size = sizeof image[i]; }
     if (rust) {
-        pn_mem_sa_init(now->profile_on);
+        pn_mem_sa_init(now->profile_mode);
         unsigned long size; const hle_force_ent *t = forced(&size);
         if (!t || size != sizeof *t || strcmp(t->name, e->name) || strcmp(t->why, e->why)) die("Allocate is not registered");
         e = t;
@@ -74,9 +74,13 @@ static void script(int rust, const void *arg) {
 }
 int main(void) {
     static const char *const envs[] = {NULL, "", "0", "1", "off"};
-    for (int e = 0; e < 5; e++) for (int p = 0; p < 2; p++) for (int lacks = 0; lacks < 2; lacks++) for (int refuses = 0; refuses < 2; refuses++) {
-        setup s = {envs[e], p, lacks, refuses}; int on = e != 2 && e != 4;
-        same_trace(envs[e] ? envs[e] : "no switch", script, &s, !on ? "keep the SDK's alignment (DM_ALLOC_BIG_ALIGN" : refuses ? "[RED] StandardAllocator::Allocate: refused:" : "[dm] StandardAllocator::Allocate: 64 KB aligned", 0);
+    for (int e = 0; e < 5; e++) for (int p = 0; p < 3; p++) for (int lacks = 0; lacks < 2; lacks++) for (int refuses = 0; refuses < 2; refuses++) {
+        setup s = {envs[e], p, lacks, refuses};
+        int env_off = e == 2 || e == 4;
+        int on = env_off ? 0 : e == 3 ? 1 : p != 2;
+        const char *expect = !on ? (env_off ? "keep the SDK's alignment (DM_ALLOC_BIG_ALIGN" : "keep the SDK's alignment (game profile alloc_big_align off")
+            : refuses ? "[RED] StandardAllocator::Allocate: refused:" : "[dm] StandardAllocator::Allocate: 64 KB aligned";
+        same_trace(envs[e] ? envs[e] : "no switch", script, &s, expect, 0);
     }
     setup s = {NULL, 0, 2, 0}; same_trace("no aligned Allocate", script, &s, "[dm] FATAL StandardAllocator::Allocate not found in the SDK", 1);
     s.lacks = 4; same_trace("no sdk", script, &s, "[dm] FATAL StandardAllocator::Allocate not found in the SDK", 1);
