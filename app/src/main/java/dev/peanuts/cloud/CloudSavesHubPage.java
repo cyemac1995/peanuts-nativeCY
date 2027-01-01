@@ -105,8 +105,6 @@ public final class CloudSavesHubPage {
         words.setPadding(PUi.dp(a, 12), 0, 0, 0);
         words.addView(PUi.text(a, backend.displayName(), 17, R.color.pn_text, 700));
         PUi.add(words, PUi.small(a, backend.subtitle(a, uid)), 2);
-        String attr = backend.attributionLine();
-        if (attr != null && !attr.isEmpty()) PUi.add(words, PUi.text(a, attr, 12, R.color.pn_text_2, 400), 2);
         head.addView(words, PUi.weight());
         summary.addView(head, PUi.fill());
         if (backend.configured(a, uid)) {
@@ -117,9 +115,13 @@ public final class CloudSavesHubPage {
         // ---- Provider-only games & saves ----
         PUi.add(container, PUi.section(a, CloudSaveText.SAVED_IN_CLOUD), 18);
         if (!backend.configured(a, uid)) {
-            LinearLayout card = PUi.card(a);
-            card.addView(PUi.small(a, backend.subtitle(a, uid)));
-            PUi.add(container, card, 6);
+            if (backend.needsPermission(a, uid)) {
+                PUi.add(container, permissionCard(a, backend, uid, redraw), 6);
+            } else {
+                LinearLayout card = PUi.card(a);
+                card.addView(PUi.small(a, backend.subtitle(a, uid)));
+                PUi.add(container, card, 6);
+            }
         } else {
             LinearLayout actions = PUi.row(a);
             LinearLayout listBox = new LinearLayout(a);
@@ -203,7 +205,6 @@ public final class CloudSavesHubPage {
 
     private static View backendRow(Activity a, CloudSaveBackend b, String uid, Runnable redraw) {
         String sub = b.subtitle(a, uid);
-        if (b.attributionLine() != null) sub = sub + " (" + b.attributionLine() + ")";
         PUi.Setting row = new PUi.Setting(a, "", b.displayName(), Feel.row(v -> openBackendConfig(a, b, uid, redraw))).value(sub).chevron(a);
         String icon = WebDavCloudBackend.ID.equals(b.id()) ? "sync"
                 : FolderCloudBackend.ID.equals(b.id()) ? "folder_saves" : "globe";
@@ -219,11 +220,12 @@ public final class CloudSavesHubPage {
         } else {
             Sheet.Body body = new Sheet.Body(a);
             body.text(b.displayName() + ": " + b.subtitle(a, uid));
-            if (b.attributionLine() != null) body.note(b.attributionLine());
             AlertDialog.Builder builder = PUi.sheet(a, b.displayName(), body)
                     .setNegativeButton(CloudSaveText.CLOSE, null);
             if (b.configured(a, uid)) {
                 builder.setPositiveButton(CloudSaveText.TEST_CONNECTION, Feel.confirm((d, w) -> runTest(a, b, uid)));
+            } else if (b.needsPermission(a, uid)) {
+                builder.setPositiveButton(b.permissionAction(), Feel.confirm((d, w) -> b.requestPermission(a, uid, redraw)));
             }
             AlertDialog d = builder.create();
             Feel.dialog(d);
@@ -373,6 +375,10 @@ public final class CloudSavesHubPage {
             UI.post(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 listBox.removeAllViews();
+                if (!lr.ok && "MISSING_PERMISSION".equals(lr.errorCode) && !backend.permissionAction().isEmpty()) {
+                    listBox.addView(permissionCard(a, backend, uid, redraw), PUi.fill());
+                    return;
+                }
                 if (!lr.ok) PUi.add(listBox, PUi.small(a, lr.message), 4);
                 if (rows.isEmpty()) {
                     listBox.addView(PUi.small(a, CloudSaveText.NO_SAVES_FOUND));
@@ -433,6 +439,17 @@ public final class CloudSavesHubPage {
                 loadSaves(a, backend, uid, listBox, redraw, providerScoped);
             });
         }, "pn-cloud-upall").start();
+    }
+
+    private static LinearLayout permissionCard(Activity a, CloudSaveBackend backend, String uid, Runnable redraw) {
+        LinearLayout card = PUi.card(a);
+        card.addView(PUi.text(a, backend.permissionTitle(), 17, R.color.pn_text, 700));
+        PUi.add(card, PUi.body(a, backend.permissionMessage()), 6);
+        PUi.add(card, PUi.small(a, backend.permissionDetail()), 4);
+        Button btn = PUi.button(a, backend.permissionAction(), PUi.Kind.PRIMARY, Feel.button(v ->
+                backend.requestPermission(a, uid, redraw)));
+        PUi.add(card, btn, 12, PUi.wrap());
+        return card;
     }
 
     private static View switchRow(Activity a, String icon, String title, String subtitle, boolean checked, java.util.function.Consumer<Boolean> onToggle) {

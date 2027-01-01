@@ -3,6 +3,7 @@ package dev.peanuts.online;
 import android.app.Activity;
 import android.content.Context;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -61,6 +62,13 @@ public interface OnlineProvider {
     void cancelSignIn();
     void signOut(Context c, String uid, Runnable done);
 
+    // ---- Optional incremental OAuth consent ----
+    default boolean supportsIncrementalConsent() { return false; }
+    default List<String> missingScopes(Context c, String uid) { return Collections.emptyList(); }
+    default void upgradePermissions(Activity a, String uid, Consumer<String> done) { signIn(a, uid, done); }
+    default boolean permissionNoticeDismissed(Context c, String uid, List<String> missing) { return true; }
+    default void dismissPermissionNotice(Context c, String uid, List<String> missing) {}
+
     // ---- Optional custom server configuration ----
     default String customServerUrl(Context c) { return ""; }
     default String customClientId(Context c) { return ""; }
@@ -81,8 +89,8 @@ public interface OnlineProvider {
     default OnlineLiveCounts liveCounts(Context c, String uid) { return OnlineLiveCounts.EMPTY; }
     /** Current lobby membership reported by the provider for this user (call off the UI thread). */
     default OnlineLobby myLobby(Context c, String uid) { return OnlineLobby.NONE; }
-    /** Unique supported game count from the latest feed catalog (union with verified provider catalog when available). */
-    default int catalogGameCount(Context c) { return OnlineProviders.feedGameCount(this); }
+    /** Unique supported game count from the latest verified feed catalog (union with installed profiles). */
+    default int catalogGameCount(Context c) { return OnlineProviders.feedGameCount(c, this); }
 
     /** A session heartbeat result with optional renewed tokens and friends snapshot to pass into the running host. */
     final class BeatResult {

@@ -178,6 +178,37 @@ class Wiring(unittest.TestCase):
         self.assertIn('activeProvider.envLines(a, uid, title)', p)
         self.assertIn('if (p.signedIn(c, u.uid)) uids.add(u.uid);', p)
 
+    def test_incremental_consent_wiring(self):
+        oa = src(ONLINE / 'OnlineAccount.java')
+        self.assertIn('public static void upgradePermissions(', oa)
+        self.assertIn('static void showPermissionsSheet(', oa)
+        self.assertNotIn('new AlertDialog.Builder', oa, 'use Sheet, never AlertDialog.Builder')
+        rp = src(ONLINE / 'RustendoProvider.java')
+        self.assertIn('public boolean supportsIncrementalConsent() { return true; }', rp)
+        self.assertIn('exchangeInFront(acct, uid, started, answer.code, si.redirect, si.verifier, true)', rp)
+        upgrade = rp[rp.index('    private String runUpgrade('):rp.index('    private static NextendoAccount.Answer exchangeInFront(')]
+        self.assertNotIn('revoke', upgrade, 'upgrade path must never call /oauth/revoke')
+        self.assertIn('missingPermissionCard(', src(ONLINE / 'FriendsPage.java'))
+        self.assertIn('FriendsPage.missingPermissionCard(', src(ONLINE / 'HistoryPage.java'))
+        self.assertIn('OnlineAccount.showPermissionsSheet(', src(ONLINE / 'AccountPage.java'))
+        self.assertIn('OnlineText.PERMISSIONS_AVAILABLE', src(ONLINE / 'OnlineServicesPage.java'))
+        self.assertIn('permissionCard(', src(APP / 'main/java/dev/peanuts/cloud/CloudSavesHubPage.java'))
+        self.assertNotIn('dev.peanuts.online', src(APP / 'main/java/dev/peanuts/cloud/CloudSavesHubPage.java'), 'CloudSavesHubPage stays decoupled via CloudSaveBackend')
+        for f in ONLINE.glob('*.java'):
+            self.assertNotIn('new AlertDialog.Builder', src(f), f.name + ' must use Sheet')
+
+    def test_clean_attribution_and_feed_online_play(self):
+        for rel in ('OnlineServicesPage.java', 'FriendsPage.java', 'AccountPage.java'):
+            self.assertNotIn('attributionLine()', src(ONLINE / rel), rel + ' already names the provider')
+        hub = src(APP / 'main/java/dev/peanuts/cloud/CloudSavesHubPage.java')
+        self.assertNotIn('attributionLine()', hub, 'CloudSavesHubPage already names the backend')
+        self.assertIn('PnkFeedClient.cachedOnlinePlayRows(c)', src(ONLINE / 'OnlineProviders.java'))
+        self.assertIn('if (c != null) Nextendo.rememberContext(c);', src(ONLINE / 'OnlineProviders.java')[src(ONLINE / 'OnlineProviders.java').index('public static OnlineProvider selectedForTitle('):][:200])
+        self.assertIn('Nextendo.rememberContext(c);', src(ONLINE / 'NextendoStore.java')[src(ONLINE / 'NextendoStore.java').index('static Map<String, Object> read('):][:160])
+        self.assertIn('if (c != null) Nextendo.rememberContext(c);', src(ONLINE / 'OnlineArea.java')[src(ONLINE / 'OnlineArea.java').index('public static boolean on('):][:160])
+        self.assertIn('PnkFeedClient.cachedOnlinePlay(c, tid)', src(ONLINE / 'Nextendo.java'))
+        self.assertNotIn('Games in this app:', src(MAIN))
+
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):
