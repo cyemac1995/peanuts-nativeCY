@@ -29,7 +29,6 @@ static inline const char *shader_str(int which) {
     return NULL;
 #endif
 }
-
 // The words of every module come from crates/rt-pso/src/module: the library's, made ready for this device (how its subgroup operations run, what the driver needs worked around), and
 // the variant asked for. The device, the switches and the profile are handed over once (module_open)
 static void module_log(const char *line) { VLOG("%s", line); }
@@ -62,6 +61,7 @@ static void module_open(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     h.cfg = vka_rt_cfg();
 #endif
+    pn_module_set_max_clip_cull(V.props.limits.maxCombinedClipAndCullDistances);
     pn_module_open(&h);
 }
 int vka_shader_lib_open(void);   // for replay_shaders.rs: the libraries opened at the first call, with what they must be made with; 0 = nothing to play, for the whole run
