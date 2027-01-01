@@ -39,13 +39,16 @@ Handled so far:
 
 - **The rest of the integer set, in both:** `QADD`/`QSUB`/`QDADD`/`QDSUB`, `SSAT`/`USAT` and their 16-bit forms, the
   parallel additions and subtractions, `SEL`, `USAD8`/`USADA8`, `PKHBT`/`PKHTB`, the halfword, word, dual and
-  most-significant-word multiplies, `UMAAL`, `CRC32`/`CRC32C` (decoded, run through the fallback in v1), `BXJ` (as
+  most-significant-word multiplies, `UMAAL`, `CRC32`/`CRC32C` (run by the interpreter only in v1), `BXJ` (as
   `BX`), the unprivileged loads and stores (the same access at PL0), and T32 `LDREX`/`STREX` with an offset.
 - **System-level forms, by the ARMv8-A rules for EL0:** `CPS` is a NOP; `SRS`, `RFE`, `ERET`, banked-register
   `MRS`/`MSR` and the user-bank `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB`, `SMC`, `HVC` and `HLT` are UNDEFINED.
 
-Not yet, in both: `MSR` to the CPSR `x` field (it holds the E bit), `CDP`, `LDC` and `STC` to CP15, and
-`FLDMX`/`FSTMX`. Every CP14 access is UNDEFINED at PL0.
+`MSR` to the CPSR `x` field writes only the E bit at PL0: E = 1 halts `Undefined`, as `SETEND` does, and E = 0
+changes nothing. `FLDMX`/`FSTMX` run as `VLDM`/`VSTM` with the base moved by the extra word.
+
+`CDP`, `LDC` and `STC` to CP15, every CP14 access, and `LDC2`, `STC2`, `CDP2`, `MCR2`, `MRC2`, `MCRR2` and `MRRC2`
+are UNDEFINED at PL0. No encoding decodes as `Op::Unknown` any more; it stays for one a later decoder leaves out.
 
 ## Tests
 
