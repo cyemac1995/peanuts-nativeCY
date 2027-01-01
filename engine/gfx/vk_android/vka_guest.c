@@ -175,14 +175,16 @@ static VkResult create(const VkInstanceCreateInfo *in, const VkAllocationCallbac
 // swapchain has as many where Android allows it, more where it does not (Android 15 and later: at least 4). Each present goes to the real image
 // its acquire took; after a window change a present may copy into another real image (acquired by the host itself).
 // The swap extent is in the same pre-transform buffer coordinates as the VI source crop (not the display size).
-enum { GMAX = 8 };
+enum { GMAX = 8, WAIT_SLICE = 16000000 };
 typedef struct GSurf { struct GSurf *next; VkInstance inst; VkSurfaceKHR real; uint64_t epoch; } GSurf;
 typedef struct GSwap {
     struct GSwap *next; VkDevice dev; GSurf *surf; VkSwapchainCreateInfoKHR ci; uint32_t asked, want_min;
     VkSwapchainKHR real; uint64_t epoch; uint32_t nreal; VkImage img[GMAX]; VkSemaphore copied[GMAX], acq[GMAX]; uint32_t acq_at;
-    uint32_t n; VkImage proxy[GMAX]; VkDeviceMemory mem[GMAX]; VkFence done[GMAX]; int busy[GMAX];
+    uint32_t n; VkImage proxy[GMAX]; VkDeviceMemory mem[GMAX]; VkFence done[GMAX]; int busy[GMAX]; uint32_t waiters[GMAX], pending;
     uint32_t family; VkQueue cq; VkCommandPool pool; VkCommandBuffer cb[GMAX];
     uint32_t turn, real_of[GMAX];   // the guest's next image; the real image each guest image was acquired from
+    uint64_t generation, acquired[GMAX];   // real swapchain generation per proxy, zero once presented
+    uint32_t users, closing;
 } GSwap;
 static GSurf *surfaces; static GSwap *swaps;
 static pthread_mutex_t present_mu = PTHREAD_MUTEX_INITIALIZER;   // the surface / swapchain lists and every real swapchain call but the acquire
@@ -221,37 +223,74 @@ static VkResult surface(VkInstance instance, const VkViSurfaceCreateInfoNN *in, 
     return VK_SUCCESS;
 }
 
-// The real swapchain's images, semaphores, the copies' command buffers; under present_mu
-static void swap_drop_real(GSwap *s) {
-    for (uint32_t i = 0; i < s->n; i++) if (s->busy[i]) { FP_IN; fpreal_vkWaitForFences(s->dev, 1, &s->done[i], VK_TRUE, UINT64_MAX); FP_OUT; s->busy[i] = 0; }
+// A query can wait on another swapchain. Pin its fence against reset and destruction while unlocked.
+static pthread_cond_t copies_idle = PTHREAD_COND_INITIALIZER;
+static uint64_t wait_slice(uint64_t start, uint64_t timeout) {
+    uint64_t spent = now_ns() - start;
+    if (spent >= timeout) return 0;
+    return timeout - spent < WAIT_SLICE ? timeout - spent : WAIT_SLICE;
+}
+static VkResult copy_ready(GSwap *s, uint32_t i, uint64_t ns) {
+    if (!s->busy[i]) return VK_SUCCESS;
+    if (ns) {
+        s->waiters[i]++;
+        pthread_mutex_unlock(&present_mu);
+    }
+    VkResult r = fp_vkWaitForFences(s->dev, 1, &s->done[i], VK_TRUE, ns);
+    if (ns == UINT64_MAX && r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) r = fp_vkQueueWaitIdle(s->cq);  // teardown only
+    if (ns) {
+        pthread_mutex_lock(&present_mu);
+        if (!--s->waiters[i]) pthread_cond_broadcast(&copies_idle);
+    }
+    if (r == VK_SUCCESS) s->busy[i] = 0;
+    return r;
+}
+static VkResult swap_drop_real(GSwap *s) {
+    s->epoch = 0;   // a pending retirement must never be acquired again
+    for (s->pending = 0; s->pending < s->n; s->pending++) {
+        VkResult r = copy_ready(s, s->pending, 0);
+        if (r != VK_SUCCESS) return r;
+    }
     for (uint32_t i = 0; i < GMAX; i++) s->img[i] = VK_NULL_HANDLE;   // the semaphores stay: a failed present still waits on its semaphore, and they serve the next swapchain
     if (s->real) real_vkDestroySwapchainKHR(s->dev, s->real, NULL);
-    s->real = VK_NULL_HANDLE; s->nreal = 0; s->epoch = 0;
+    s->real = VK_NULL_HANDLE; s->nreal = 0;
+    return VK_SUCCESS;
 }
-// The Android surface of the current window for s; under present_mu. 0: no window now
-static int surf_window(GSurf *g) {
-    uint64_t e; ANativeWindow *w = vka_guest_acquire_window(&e);
-    if (!w) return 0;
-    if (g->real && g->epoch == e) { ANativeWindow_release(w); vka_guest_end_wsi(); return 1; }
-    for (GSwap *s = swaps; s; s = s->next) if (s->surf == g && s->real) swap_drop_real(s);   // made on the old window
+// Probe with the window held. After a blocking wait, recheck the window and the list from scratch.
+static VkResult surf_window(GSurf *g, uint64_t start, uint64_t timeout) {
+    uint64_t e; ANativeWindow *w;
+retry:
+    w = vka_guest_acquire_window(&e);
+    if (!w) return VK_NOT_READY;
+    for (GSwap *s = swaps; s; s = s->next) if (s->surf == g && s->real && s->epoch != e) {
+        VkResult r = swap_drop_real(s);
+        if (r == VK_SUCCESS) continue;
+        ANativeWindow_release(w);
+        vka_guest_end_wsi();
+        uint64_t ns = wait_slice(start, timeout);
+        if (r != VK_TIMEOUT || !ns) return r;
+        r = copy_ready(s, s->pending, ns);
+        if (r == VK_SUCCESS || r == VK_TIMEOUT) goto retry;
+        return r;
+    }
+    if (g->real && g->epoch == e) { ANativeWindow_release(w); vka_guest_end_wsi(); return VK_SUCCESS; }
     if (g->real) real_vkDestroySurfaceKHR(g->inst, g->real, NULL);
     g->real = VK_NULL_HANDLE;
     PFN_vkCreateAndroidSurfaceKHR fn = (PFN_vkCreateAndroidSurfaceKHR)gipa(g->inst, "vkCreateAndroidSurfaceKHR");
     VkAndroidSurfaceCreateInfoKHR ci = {.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = w};
     FP_IN; VkResult r = fn ? fn(g->inst, &ci, NULL, &g->real) : VK_ERROR_EXTENSION_NOT_PRESENT; FP_OUT;
     ANativeWindow_release(w); vka_guest_end_wsi();
-    if (r != VK_SUCCESS) { g->real = VK_NULL_HANDLE; VRED("guest Vulkan: the Android surface on window %p: %d", (void *)w, r); return 0; }
+    if (r != VK_SUCCESS) { g->real = VK_NULL_HANDLE; VRED("guest Vulkan: the Android surface on window %p: %d", (void *)w, r); return VK_NOT_READY; }
     static int n; if (n++ < 8) VLOG("guest surface: Android surface on window %p (window generation %llu)", (void *)w, (unsigned long long)e);
     g->epoch = e;
-    return 1;
+    return VK_SUCCESS;
 }
-// The real swapchain on the current window, as many images as the guest asked for; under present_mu. 0: no window now
-static int swap_window(GSwap *s) {
-    if (!surf_window(s->surf)) return 0;
-    if (s->real && s->epoch == s->surf->epoch) return 1;
-    if (s->real) swap_drop_real(s);
+static VkResult swap_window(GSwap *s, uint64_t start, uint64_t timeout) {
+    VkResult status = surf_window(s->surf, start, timeout);
+    if (status != VK_SUCCESS) return status;
+    if (s->real && s->epoch == s->surf->epoch) return VK_SUCCESS;
     uint64_t e = s->surf->epoch;
-    if (!vka_guest_begin_wsi(e)) return 0;
+    if (!vka_guest_begin_wsi(e)) return VK_NOT_READY;
     VkSwapchainCreateInfoKHR ci = s->ci;
     ci.surface = s->surf->real; ci.oldSwapchain = VK_NULL_HANDLE; ci.minImageCount = s->want_min;
     ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -292,14 +331,26 @@ static int swap_window(GSwap *s) {
          ci.imageFormat, s->nreal, ci.preTransform, ci.presentMode);
     crop_applied = 0;  // WSI may reconfigure the producer, including on a failed replacement
     vka_guest_end_wsi();
-    if (r != VK_SUCCESS) { if (s->real) swap_drop_real(s); s->real = VK_NULL_HANDLE; return 0; }
+    if (r != VK_SUCCESS) { if (s->real) swap_drop_real(s); s->real = VK_NULL_HANDLE; return VK_NOT_READY; }
+    s->generation++;
     s->want_min = ci.minImageCount; s->epoch = e;
     if (s->nreal < s->n) VRED("guest swapchain: %u Android images for the guest's %u", s->nreal, s->n);
     else if (s->nreal > s->n) VLOG("guest swapchain: %u Android images for the guest's %u (the guest gets its own in turn)", s->nreal, s->n);
-    return 1;
+    return VK_SUCCESS;
 }
 
 static void swap_free(GSwap *s) {   // under present_mu
+    s->closing = 1;
+    while (s->users) pthread_cond_wait(&copies_idle, &present_mu);
+    for (uint32_t i = 0; i < s->n; i++) {
+        while (s->waiters[i]) pthread_cond_wait(&copies_idle, &present_mu);
+        VkResult r = copy_ready(s, i, UINT64_MAX);
+        if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {
+            VRED("guest swapchain: cannot retire pending copies: %d", r);
+            return;
+        }
+        s->busy[i] = 0;
+    }
     swap_drop_real(s);
     for (uint32_t i = 0; i < GMAX; i++) {
         if (s->copied[i]) px_vkDestroySemaphore(s->dev, s->copied[i], NULL);
@@ -334,7 +385,7 @@ static VkResult guest_vkCreateSwapchainKHR(VkDevice d, const VkSwapchainCreateIn
     s->ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; s->ci.queueFamilyIndexCount = 0; s->ci.pQueueFamilyIndices = NULL;
     s->asked = s->want_min = s->n = ci->minImageCount;
     GSwap *old = swap_of(ci->oldSwapchain);
-    if (old) { swap_drop_real(old); s->want_min = old->want_min; }   // retired: its images stay the guest's until it destroys it
+    if (old) s->want_min = old->want_min;   // its proxies remain valid until destruction
     // The guest's images: plain device-local images of the swapchain's format, size and use, which a copy reads at the present
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = ci->imageFormat,
         .extent = {ci->imageExtent.width, ci->imageExtent.height, 1}, .mipLevels = 1, .arrayLayers = ci->imageArrayLayers ? ci->imageArrayLayers : 1,
@@ -358,8 +409,9 @@ static VkResult guest_vkCreateSwapchainKHR(VkDevice d, const VkSwapchainCreateIn
         if (r == VK_SUCCESS) r = px_vkCreateFence(d, &fci, NULL, &s->done[i]);
     }
     if (r != VK_SUCCESS) { VRED("guest swapchain: its images: %d", r); swap_free(s); pthread_mutex_unlock(&present_mu); return r; }
+    if (old) swap_drop_real(old);
     s->next = swaps; swaps = s;
-    if (!swap_window(s)) VLOG("guest vkCreateSwapchainKHR: no window now; the Android swapchain is made when one comes");
+    if (swap_window(s, 0, 0) != VK_SUCCESS) VLOG("guest vkCreateSwapchainKHR: Android swapchain creation deferred");
     pthread_mutex_unlock(&present_mu);
     *out = (VkSwapchainKHR)(uintptr_t)s;
     return VK_SUCCESS;
@@ -397,7 +449,7 @@ static void guest_vkGetDeviceQueue(VkDevice d, uint32_t family, uint32_t index, 
 #define SURFACE_QUERY(name, params, args) static VkResult guest_##name params {                         \
     pthread_mutex_lock(&present_mu);                                                                       \
     GSurf *g = surf_of(s); VkResult r = VK_ERROR_SURFACE_LOST_KHR;                                         \
-    if (g && surf_window(g) && vka_guest_begin_wsi(g->epoch)) { VkSurfaceKHR rs = g->real; r = real_##name args; vka_guest_end_wsi(); } \
+    if (g && surf_window(g, 0, UINT64_MAX) == VK_SUCCESS && vka_guest_begin_wsi(g->epoch)) { VkSurfaceKHR rs = g->real; r = real_##name args; vka_guest_end_wsi(); } \
     pthread_mutex_unlock(&present_mu); return r; }
 SURFACE_QUERY(vkGetPhysicalDeviceSurfaceSupportKHR, (VkPhysicalDevice d, uint32_t queue, VkSurfaceKHR s, VkBool32 *out), (d, queue, rs, out))
 // A guest may ask for the surface's minimum image count, yet size its per-frame arrays for 3 and index them with the acquired image index.
@@ -406,7 +458,7 @@ SURFACE_QUERY(vkGetPhysicalDeviceSurfaceSupportKHR, (VkPhysicalDevice d, uint32_
 static VkResult guest_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice d, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR *out) {
     pthread_mutex_lock(&present_mu);
     GSurf *g = surf_of(s); VkResult r = VK_ERROR_SURFACE_LOST_KHR;
-    if (g && surf_window(g) && vka_guest_begin_wsi(g->epoch)) { r = real_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(d, g->real, out); vka_guest_end_wsi(); }
+    if (g && surf_window(g, 0, UINT64_MAX) == VK_SUCCESS && vka_guest_begin_wsi(g->epoch)) { r = real_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(d, g->real, out); vka_guest_end_wsi(); }
     pthread_mutex_unlock(&present_mu);
     if (r == VK_SUCCESS && out->minImageCount > 3) {
         static int told; if (!told++) VLOG("guest surface caps for the guest: images from 3 (Android %u)", out->minImageCount);
@@ -418,51 +470,67 @@ SURFACE_QUERY(vkGetPhysicalDeviceSurfaceFormatsKHR, (VkPhysicalDevice d, VkSurfa
 SURFACE_QUERY(vkGetPhysicalDeviceSurfacePresentModesKHR, (VkPhysicalDevice d, VkSurfaceKHR s, uint32_t *n, VkPresentModeKHR *out), (d, rs, n, out))
 #undef SURFACE_QUERY
 
-// A real image for s on the current window, made again if the window changed. idx: the real index. sem / fence: what the acquire signals.
-// VK_NOT_READY: no window now (the caller waits). Called without present_mu, takes it to (re)make the swapchain
-static VkResult real_acquire(GSwap *s, uint64_t timeout, VkSemaphore sem, VkFence f, uint32_t *idx) {
-    pthread_mutex_lock(&present_mu);
-    int ok = swap_window(s);
-    VkSwapchainKHR real = s->real; uint64_t e = s->epoch;
+// Under present_mu except during waits and Android acquire. The proxy, retirement and WSI share one deadline.
+static VkResult real_acquire(GSwap *s, uint64_t start, uint64_t timeout, VkSemaphore sem, VkFence f, uint32_t *idx, VkSemaphore *own) {
+    VkResult status = swap_window(s, start, timeout);
+    if (status != VK_SUCCESS) return status;
+    if (!vka_guest_begin_wsi(s->epoch)) return VK_NOT_READY;
+    uint64_t left = wait_slice(start, timeout);
+    if (timeout && !left) {
+        vka_guest_end_wsi();
+        return VK_TIMEOUT;
+    }
+    if (own) *own = sem = s->acq[s->acq_at++ % s->nreal];
+    VkSwapchainKHR real = s->real;
     pthread_mutex_unlock(&present_mu);
-    if (!ok) return VK_NOT_READY;
-    if (!vka_guest_begin_wsi(e)) return VK_NOT_READY;
-    FP_IN; VkResult r = real_vkAcquireNextImageKHR(s->dev, real, timeout, sem, f, idx); FP_OUT;
+    FP_IN; VkResult r = real_vkAcquireNextImageKHR(s->dev, real, left, sem, f, idx); FP_OUT;
     vka_guest_end_wsi();
-    if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;   // as at present, the image is usable
+    pthread_mutex_lock(&present_mu);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
         static int n; if (n++ < 8) VLOG("guest swapchain: the Android acquire gave %d: made again on the next window", r);
-        pthread_mutex_lock(&present_mu); if (s->real == real) swap_drop_real(s); pthread_mutex_unlock(&present_mu);
+        if (s->real == real) swap_drop_real(s);
         return VK_NOT_READY;
     }
-    return r;
+    return r == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : r;
 }
-static void wait_window(void) { struct timespec t = {0, 16000000}; nanosleep(&t, NULL); }
-
-static VkResult guest_vkAcquireNextImageKHR(VkDevice d, VkSwapchainKHR h, uint64_t timeout, VkSemaphore sem, VkFence f, uint32_t *image) {
-    pthread_mutex_lock(&present_mu); GSwap *s = swap_of(h); pthread_mutex_unlock(&present_mu);
-    if (!s) return VK_ERROR_SURFACE_LOST_KHR;
-    const uint64_t slice = 16000000, start = now_ns();
-    static int waiting;
-    for (;;) {
-        uint64_t spent = now_ns() - start, left = timeout == UINT64_MAX ? UINT64_MAX : timeout > spent ? timeout - spent : 0;
-        uint32_t j = 0;
-        // An infinite acquire on a disappearing window must not deadlock surfaceDestroyed: the driver is asked in slices
-        VkResult r = real_acquire(s, left < slice ? left : slice, sem, f, &j);
-        if (r == VK_SUCCESS) {
-            pthread_mutex_lock(&present_mu);
-            uint32_t i = s->turn++ % s->n;   // in turn, as the Switch gives them: Android may have more real images than the guest
-            s->real_of[i] = j;
-            if (s->busy[i]) { FP_IN; fpreal_vkWaitForFences(s->dev, 1, &s->done[i], VK_TRUE, UINT64_MAX); FP_OUT; }   // the last copy out of this image (a present after a window change)
-            pthread_mutex_unlock(&present_mu);
-            if (waiting) { VLOG("guest vkAcquireNextImageKHR: a window again after %d waits", waiting); waiting = 0; }
-            *image = i;
-            return VK_SUCCESS;
-        }
-        if (r != VK_TIMEOUT && r != VK_NOT_READY) return r;
-        if (timeout != UINT64_MAX && now_ns() - start >= timeout) return VK_TIMEOUT;
-        if (r == VK_NOT_READY) { if (!waiting++) VLOG("guest vkAcquireNextImageKHR: no window: waiting for one"); wait_window(); }
+static void wait_window(uint64_t ns) {
+    struct timespec t = {0, ns};
+    pthread_mutex_unlock(&present_mu);
+    nanosleep(&t, NULL);
+    pthread_mutex_lock(&present_mu);
+}
+static VkResult acquire_image(GSwap *s, uint32_t i, uint64_t start, uint64_t timeout, VkSemaphore sem, VkFence f, uint32_t *j, VkSemaphore *own) {
+    VkResult r = VK_SUCCESS;
+    s->users++;   // pin the swapchain while window, fence and driver waits release present_mu
+    while (own && s->waiters[i]) pthread_cond_wait(&copies_idle, &present_mu);
+    // Present can reuse the original index only on the very same Android swapchain.
+    int same = own && s->acquired[i] == s->generation && s->epoch && s->epoch == now_epoch();
+    while (!same && !s->closing) {
+        r = own ? VK_SUCCESS : copy_ready(s, i, wait_slice(start, timeout));
+        if (r == VK_SUCCESS && !s->closing) r = real_acquire(s, start, timeout, sem, f, j, own);
+        if (r != VK_TIMEOUT && r != VK_NOT_READY) break;
+        uint64_t left = wait_slice(start, timeout);
+        if (!left) break;
+        if (r == VK_NOT_READY && !s->closing) wait_window(left);
     }
+    if (!--s->users && s->closing) pthread_cond_broadcast(&copies_idle);
+    if (s->closing) return VK_ERROR_SURFACE_LOST_KHR;
+    return r == VK_TIMEOUT || r == VK_NOT_READY ? (timeout ? VK_TIMEOUT : VK_NOT_READY) : r;
+}
+static VkResult guest_vkAcquireNextImageKHR(VkDevice d, VkSwapchainKHR h, uint64_t timeout, VkSemaphore sem, VkFence f, uint32_t *image) {
+    uint64_t start = now_ns();
+    pthread_mutex_lock(&present_mu);
+    GSwap *s = swap_of(h);
+    uint32_t j;
+    VkResult r = s ? acquire_image(s, s->turn % s->n, start, timeout, sem, f, &j, NULL) : VK_ERROR_SURFACE_LOST_KHR;
+    if (r == VK_SUCCESS) {
+        uint32_t i = s->turn++ % s->n;
+        s->real_of[i] = j;
+        s->acquired[i] = s->generation;
+        *image = i;
+    }
+    pthread_mutex_unlock(&present_mu);
+    return r;
 }
 
 void dm_guest_frame_tick(void);
@@ -498,7 +566,7 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
     px_vkCmdPipelineBarrier(cb, ss, ds, 0, 0, NULL, 0, NULL, 1, &b);
 }
 // Copy the guest's image i into real image j and submit it on q after the guest's waits (and the host's own acquire, own_acq); under present_mu
-static VkResult copy_submit(GSwap *s, VkQueue q, uint32_t i, uint32_t j, const VkPresentInfoKHR *info, VkSemaphore own_acq) {
+static VkResult copy_submit(GSwap *s, VkQueue q, uint32_t i, uint32_t j, const VkPresentInfoKHR *info, VkSemaphore own_acq, VkSemaphore *waits, VkPipelineStageFlags *stages) {
     if (!s->pool) {
         // The copy goes on a queue whose family runs transfer commands: the present's if it does, else one the game took of a graphics family
         VkQueueFamilyProperties fp[16]; uint32_t nf = 16;
@@ -518,13 +586,11 @@ static VkResult copy_submit(GSwap *s, VkQueue q, uint32_t i, uint32_t j, const V
         if (r != VK_SUCCESS) { VRED("guest present: the copy's command buffers: %d", r); if (s->pool) px_vkDestroyCommandPool(s->dev, s->pool, NULL); s->pool = VK_NULL_HANDLE; return r; }
         s->family = fam;
     }
-    if (s->busy[i]) { FP_IN; fpreal_vkWaitForFences(s->dev, 1, &s->done[i], VK_TRUE, UINT64_MAX); FP_OUT; s->busy[i] = 0; }
-    px_vkResetFences(s->dev, 1, &s->done[i]);
-    // CommandBuffers are dispatchable: the loader's trampolines need the device's dispatch in them (vkAllocateCommandBuffers did it)
     VkCommandBuffer cb = s->cb[i];
-    px_vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    px_vkBeginCommandBuffer(cb, &bi);
+    VkResult r = px_vkResetCommandBuffer(cb, 0);
+    if (r == VK_SUCCESS) r = px_vkBeginCommandBuffer(cb, &bi);
+    if (r != VK_SUCCESS) return r;
     barrier(cb, s->proxy[i], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     barrier(cb, s->img[j], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     VkImageCopy rg = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -532,15 +598,16 @@ static VkResult copy_submit(GSwap *s, VkQueue q, uint32_t i, uint32_t j, const V
     px_vkCmdCopyImage(cb, s->proxy[i], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->img[j], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
     barrier(cb, s->img[j], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
     barrier(cb, s->proxy[i], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
-    px_vkEndCommandBuffer(cb);
-    VkSemaphore waits[17]; VkPipelineStageFlags stages[17]; uint32_t nw = 0;
-    for (uint32_t k = 0; k < info->waitSemaphoreCount && nw < 16; k++) { waits[nw] = info->pWaitSemaphores[k]; stages[nw++] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT; }
+    r = px_vkEndCommandBuffer(cb);
+    if (r == VK_SUCCESS) r = px_vkResetFences(s->dev, 1, &s->done[i]);
+    if (r != VK_SUCCESS) return r;
+    uint32_t nw = info->waitSemaphoreCount;
+    if (nw) memcpy(waits, info->pWaitSemaphores, nw * sizeof *waits);
+    for (uint32_t k = 0; k < nw; k++) stages[k] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     if (own_acq) { waits[nw] = own_acq; stages[nw++] = VK_PIPELINE_STAGE_TRANSFER_BIT; }
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = nw, .pWaitSemaphores = waits, .pWaitDstStageMask = stages,
         .commandBufferCount = 1, .pCommandBuffers = &cb, .signalSemaphoreCount = 1, .pSignalSemaphores = &s->copied[j]};
-    pthread_mutex_t *m = queue_lock(s->cq); pthread_mutex_lock(m);
-    FP_IN; VkResult r = fpreal_vkQueueSubmit(s->cq, 1, &si, s->done[i]); FP_OUT;
-    pthread_mutex_unlock(m);
+    r = fp_vkQueueSubmit(s->cq, 1, &si, s->done[i]);
     if (r == VK_SUCCESS) s->busy[i] = 1;
     return r;
 }
@@ -557,39 +624,30 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
         if (info->pResults) for (uint32_t i = 0; i < info->swapchainCount; ++i) info->pResults[i] = VK_ERROR_SURFACE_LOST_KHR;
         return VK_ERROR_SURFACE_LOST_KHR;
     }
+    VkSemaphore local[17], *waits = local;
+    VkPipelineStageFlags masks[17], *stages = masks;
     uint32_t i = info->pImageIndices[0], j = s->real_of[i];
     VkSemaphore own = VK_NULL_HANDLE;
-    VkResult r = VK_SUCCESS;
-    // The guest's image i goes to the real image its acquire took. After a window change that real image is not acquired: the host takes one
-    // itself (its own semaphore), waiting for a window as the acquire does
-    int same = s->real && s->epoch == s->surf->epoch && s->epoch == now_epoch();
-    if (!same) {
-        static int waits;
-        for (;;) {
-            VkSemaphore sem = VK_NULL_HANDLE;
-            if (swap_window(s)) { sem = s->acq[s->acq_at++ % s->nreal]; }
-            pthread_mutex_unlock(&present_mu);
-            r = sem ? real_acquire(s, 16000000, sem, VK_NULL_HANDLE, &j) : VK_NOT_READY;
-            pthread_mutex_lock(&present_mu);
-            if (r == VK_SUCCESS) { own = sem; break; }
-            if (r != VK_TIMEOUT && r != VK_NOT_READY) break;
-            if (s != swap_of(info->pSwapchains[0])) { r = VK_ERROR_SURFACE_LOST_KHR; s = NULL; break; }   // destroyed meanwhile
-            if (!waits++) VLOG("guest vkQueuePresentKHR: no window: waiting for one");
-            pthread_mutex_unlock(&present_mu); wait_window(); pthread_mutex_lock(&present_mu);
+    VkResult r = VK_ERROR_VALIDATION_FAILED_EXT;
+    if (!s->acquired[i] || s->busy[i]) goto done;
+    if (info->waitSemaphoreCount > 16) {
+        uint64_t bytes = ((uint64_t)info->waitSemaphoreCount + 1) * (sizeof *waits + sizeof *stages);
+        if (info->waitSemaphoreCount == UINT32_MAX || bytes > SIZE_MAX || !(waits = malloc(bytes))) {
+            r = VK_ERROR_OUT_OF_HOST_MEMORY;
+            goto done;
         }
-        if (r == VK_SUCCESS && waits) { VLOG("guest vkQueuePresentKHR: a window again after %d waits (guest image %u into Android image %u)", waits, i, j); waits = 0; }
+        stages = (VkPipelineStageFlags *)(waits + info->waitSemaphoreCount + 1);
     }
-    ANativeWindow *win = r == VK_SUCCESS ? vka_guest_begin_wsi(s->epoch) : NULL;
-    if (r == VK_SUCCESS && !win) {   // the window went since: the host's own acquire semaphore stays signalled, so its slot gets a new one
-        r = VK_ERROR_OUT_OF_DATE_KHR;
+    r = acquire_image(s, i, 0, UINT64_MAX, VK_NULL_HANDLE, VK_NULL_HANDLE, &j, &own);
+    if (r != VK_SUCCESS) goto done;
+    ANativeWindow *win = vka_guest_begin_wsi(s->epoch);
+    if (!win) {   // the window went since: the host's own acquire semaphore stays signalled, so its slot gets a new one
         if (own) for (uint32_t k = 0; k < GMAX; k++) if (s->acq[k] == own) {
             VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             if (px_vkCreateSemaphore(s->dev, &sci, NULL, &s->acq[k]) != VK_SUCCESS) s->acq[k] = VK_NULL_HANDLE;
         }
-        swap_drop_real(s); r = VK_SUCCESS; win = NULL;   // dropped frame; the next acquire waits for the window
-        goto done;
-    }
-    if (r == VK_SUCCESS) {
+        swap_drop_real(s);   // dropped frame; the next acquire waits for the window
+    } else {
         // The Android swapchain scales the queued source rectangle to the window. Do not redraw or resize the guest image
         int xywh[4]; dm_vi_layer_crop(xywh);
         PnVkbGuestCrop rect = pn_vkb_guest_crop(xywh, s->ci.imageExtent.width, s->ci.imageExtent.height);
@@ -598,7 +656,7 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
             if (err) VRED("guest VI buffer crop rejected: %d", err);
             else { last_crop = rect; crop_applied = 1; VLOG("guest VI source [%d,%d..%d,%d] on %ux%u (empty = full)", rect.left, rect.top, rect.right, rect.bottom, s->ci.imageExtent.width, s->ci.imageExtent.height); }
         }
-        r = copy_submit(s, q, i, j, info, own);
+        r = copy_submit(s, q, i, j, info, own, waits, stages);
         if (r == VK_SUCCESS) {
             VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &s->copied[j],
                                    .swapchainCount = 1, .pSwapchains = &s->real, .pImageIndices = &j};
@@ -616,6 +674,8 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
         if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) r = VK_SUCCESS;
     }
 done:
+    if (r == VK_SUCCESS || s->busy[i]) s->acquired[i] = 0;
+    if (waits != local) free(waits);
     pthread_mutex_unlock(&present_mu);
     if (info->pResults) info->pResults[0] = r;
     if (r == VK_SUCCESS) {
@@ -672,47 +732,6 @@ GUEST_BIGSTACK(surface)
 static void *const keep_bigstack_targets[] __attribute__((used)) = { GUEST_WSI(KEEP_WSI) (void *)create, (void *)surface };
 #undef KEEP_WSI
 
-// Only these direct, platform-independent loader exports are exposed. Never resolve arbitrary
-// guest strings with dlsym: a handle also searches dependencies. Loader trampolines dispatch on
-// VkInstance/VkDevice/VkQueue etc.; no process-global guest instance or device is assumed.
-static const char *const direct[] = {
-    "vkAllocateCommandBuffers", "vkAllocateDescriptorSets", "vkAllocateMemory", "vkBeginCommandBuffer",
-    "vkBindBufferMemory", "vkBindImageMemory", "vkCmdBeginRenderPass", "vkCmdBindDescriptorSets", "vkCmdBindIndexBuffer",
-    "vkCmdBindPipeline", "vkCmdBindVertexBuffers", "vkCmdClearAttachments", "vkCmdCopyBufferToImage", "vkCmdCopyImage",
-    "vkCmdCopyImageToBuffer", "vkCmdDraw", "vkCmdDrawIndexed", "vkCmdEndRenderPass", "vkCmdPipelineBarrier", "vkCmdResetQueryPool",
-    "vkCmdResolveImage", "vkCmdSetBlendConstants", "vkCmdSetScissor", "vkCmdSetStencilReference", "vkCmdSetViewport", "vkCmdWriteTimestamp",
-    "vkCreateBuffer", "vkCreateCommandPool", "vkCreateDescriptorPool", "vkCreateDescriptorSetLayout", "vkCreateFence",
-    "vkCreateFramebuffer", "vkCreateImage", "vkCreateImageView", "vkCreatePipelineLayout", "vkCreateQueryPool",
-    "vkCreateRenderPass", "vkCreateSampler", "vkCreateSemaphore", "vkDestroyBuffer",
-    "vkDestroyCommandPool", "vkDestroyDescriptorPool", "vkDestroyDescriptorSetLayout", "vkDestroyDevice", "vkDestroyFence", "vkDestroyFramebuffer",
-    "vkDestroyImage", "vkDestroyImageView", "vkDestroyInstance", "vkDestroyPipeline", "vkDestroyPipelineLayout", "vkDestroyQueryPool",
-    "vkDestroyRenderPass", "vkDestroySampler", "vkDestroySemaphore", "vkDestroyShaderModule",
-    "vkEndCommandBuffer", "vkEnumerateDeviceExtensionProperties", "vkFlushMappedMemoryRanges",
-    "vkFreeCommandBuffers", "vkFreeDescriptorSets", "vkFreeMemory", "vkGetBufferMemoryRequirements", "vkGetDeviceQueue", "vkGetImageMemoryRequirements",
-    "vkGetPhysicalDeviceFeatures", "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceQueueFamilyProperties",
-    "vkGetQueryPoolResults", "vkGetSwapchainImagesKHR", "vkMapMemory",
-    "vkResetFences", "vkUnmapMemory", "vkUpdateDescriptorSets",
-    // Hades: the rest of the Vulkan 1.0 / 1.1 core the Android loader exports (Hades imports 100 vk* names, ~72 called in a minute).
-    // vkQueueBindSparse and the sparse queries stay out: no Switch game is known to use them.
-    "vkCreateBufferView", "vkDestroyBufferView", "vkEnumerateDeviceLayerProperties", "vkEnumerateInstanceLayerProperties", "vkEnumerateInstanceVersion",
-    "vkGetFenceStatus", "vkResetCommandPool", "vkResetCommandBuffer", "vkResetDescriptorPool", "vkResetEvent", "vkSetEvent", "vkGetEventStatus",
-    "vkCreateEvent", "vkDestroyEvent", "vkGetPhysicalDeviceFormatProperties", "vkGetPhysicalDeviceImageFormatProperties",
-    "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceFormatProperties2", "vkGetPhysicalDeviceImageFormatProperties2",
-    "vkGetPhysicalDeviceQueueFamilyProperties2", "vkGetPhysicalDeviceMemoryProperties2", "vkGetPhysicalDeviceExternalBufferProperties",
-    "vkGetPhysicalDeviceExternalFenceProperties", "vkGetPhysicalDeviceExternalSemaphoreProperties", "vkEnumeratePhysicalDeviceGroups",
-    "vkGetDeviceGroupPeerMemoryFeatures", "vkCmdSetDeviceMask", "vkCmdDispatchBase", "vkGetDeviceQueue2", "vkTrimCommandPool",
-    "vkBindBufferMemory2", "vkBindImageMemory2", "vkGetBufferMemoryRequirements2", "vkGetImageMemoryRequirements2",
-    "vkCreateDescriptorUpdateTemplate", "vkDestroyDescriptorUpdateTemplate", "vkUpdateDescriptorSetWithTemplate", "vkGetDescriptorSetLayoutSupport",
-    "vkCreateSamplerYcbcrConversion", "vkDestroySamplerYcbcrConversion",
-    "vkDestroyPipelineCache", "vkGetPipelineCacheData", "vkMergePipelineCaches", "vkInvalidateMappedMemoryRanges",
-    "vkGetImageSubresourceLayout", "vkGetDeviceMemoryCommitment", "vkGetRenderAreaGranularity",
-    "vkCmdBeginQuery", "vkCmdEndQuery", "vkCmdCopyQueryPoolResults", "vkCmdCopyBuffer", "vkCmdCopyBufferToImage", "vkCmdBlitImage",
-    "vkCmdUpdateBuffer", "vkCmdFillBuffer", "vkCmdClearColorImage", "vkCmdClearDepthStencilImage", "vkCmdPushConstants",
-    "vkCmdSetLineWidth", "vkCmdSetDepthBias", "vkCmdSetDepthBounds", "vkCmdSetStencilCompareMask", "vkCmdSetStencilWriteMask",
-    "vkCmdDrawIndirect", "vkCmdDrawIndexedIndirect", "vkCmdDispatch", "vkCmdDispatchIndirect",
-    "vkCmdSetEvent", "vkCmdResetEvent", "vkCmdWaitEvents", "vkCmdNextSubpass", "vkCmdExecuteCommands",
-};
-
 int vka_guest_enabled(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     return guest_title_selected(vka_rt_str(PnConfigStrId_GuestVulkan), DM_GAME_ID);
@@ -747,42 +766,21 @@ static void *wrapped(const char *name) {
     return NULL;
 }
 
-static int is_direct(const char *name) {
-    for (size_t i = 0; i < sizeof direct / sizeof *direct; ++i) if (!strcmp(name, direct[i])) return 1;
-    return 0;
-}
-
 // Hades: the game looks functions up itself (26 vkGetInstanceProcAddr calls in Hades' first minute). Wrapped names get the host's
 // entry; any other goes to the driver's own lookup, with a KHR name retried as its core 1.1 name. Each name is logged once per lookup kind.
-static void *proc_lookup(const char *kind, const char *name, void *(*real)(const char *)) {
+static void *proc_lookup(const char *kind, const char *name, void *handle, void *(*real)(void *, const char *)) {
     if (!name) return NULL;
-    void *fn = wrapped(name);
-    const char *how = "wrapped";
-    size_t n = strlen(name);
-    if (!fn && n > 3 && n < 128 && !strcmp(name + n - 3, "KHR") && real(name)) {   // a promoted KHR alias of a wrapped core function: the wrapper
-        char core[128]; memcpy(core, name, n - 3); core[n - 3] = 0;
-        if ((fn = wrapped(core))) how = "wrapped core (alias)";
-    }
-    if (!fn) { fn = real(name); how = "driver"; }
-    if (!fn && n > 3 && n < 128 && !strcmp(name + n - 3, "KHR")) {
-        char core[128]; memcpy(core, name, n - 3); core[n - 3] = 0;
-        fn = wrapped(core); how = "wrapped core";
-        if (!fn) { fn = real(core); how = "driver core"; }
-    }
-    if (n < 160) VLOG("guest %s %s -> %s%s", kind, name, fn ? how : "NULL", fn ? "" : " (the game gets no function)");
-    return fn;
+    PnVkbGuestProc p = pn_vkb_guest_proc(name, handle, wrapped, real);
+    if (strlen(name) < 160) VLOG("guest %s %s -> %s%s", kind, name, p.address ? p.source : "NULL", p.address ? "" : " (the game gets no function)");
+    return p.address;
 }
-static __thread VkInstance lookup_instance;
-static __thread VkDevice lookup_device;
-static void *real_instance_lookup(const char *name) { return (void *)gipa(lookup_instance, name); }
-static void *real_device_lookup(const char *name) { return real_gdpa ? (void *)real_gdpa(lookup_device, name) : NULL; }
+static void *real_instance_lookup(void *instance, const char *name) { return (void *)gipa(instance, name); }
+static void *real_device_lookup(void *device, const char *name) { return real_gdpa ? (void *)real_gdpa(device, name) : NULL; }
 static void *guest_vkGetInstanceProcAddr(VkInstance instance, const char *name) {
-    lookup_instance = instance;
-    return proc_lookup("vkGetInstanceProcAddr", name, real_instance_lookup);
+    return proc_lookup("vkGetInstanceProcAddr", name, instance, real_instance_lookup);
 }
 static void *guest_vkGetDeviceProcAddr(VkDevice device, const char *name) {
-    lookup_device = device;
-    return proc_lookup("vkGetDeviceProcAddr", name, real_device_lookup);
+    return proc_lookup("vkGetDeviceProcAddr", name, device, real_device_lookup);
 }
 
 void *vka_guest_import(const char *name) {
@@ -791,7 +789,7 @@ void *vka_guest_import(const char *name) {
     pthread_once(&once, open_loader);
     void *fn = wrapped(name);
     if (fn) return fn;
-    if (!is_direct(name)) { VLOG("guest Vulkan import %s: not on the list (named stub)", name); return NULL; }
+    if (!pn_vkb_guest_direct(name)) { VLOG("guest Vulkan import %s: not on the list (named stub)", name); return NULL; }
     fn = dlsym(loader, name);
     if (!fn) VRED("guest Vulkan: the selected Android loader does not export %s (named stub)", name);
     return fn;
