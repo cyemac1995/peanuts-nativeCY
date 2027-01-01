@@ -44,6 +44,9 @@ public final class GameSearchJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
+        GameSearch.Game localized = new GameSearch.Game("0100000000010000", "\u30b2\u30fc\u30e0", java.util.List.of("\u0418\u0433\u0440\u0430"), null);
+        eq(1, GameSearch.find(java.util.List.of(localized), "\u30b2\u30fc\u30e0").hits.size());
+        eq(1, GameSearch.find(java.util.List.of(localized), "\u0438\u0433\u0440\u0430").hits.size());
         // folding: case, accents, apostrophes and marks
         eq("pokemon legends z a", GameSearch.fold("Pokémon Legends: Z-A"));
         eq("the legend of zelda links awakening", GameSearch.fold("The Legend of Zelda: Link's Awakening"));
@@ -89,6 +92,8 @@ public final class GameSearchJvmTest {
         eq("[Second (ID)]", find(two, "0400ABCDEF012000"));
         eq("[Second (ID)]", find(two, "0400abcd"));
         // a file name: its title ID and its version
+        eq("[Mario Kart 8 Deluxe (UPDATE v1441792)]", find(SMALL, "MK8D v1.2.0 [0100152000022800][v1441792].nsp"));
+        eq("[Mario Kart 8 Deluxe (UPDATE)]", find(SMALL, "MK8D [0100152000022800] v1.2.0.nsp"));
         eq("[Mario Kart 8 Deluxe (UPDATE v1441792)]", find(SMALL, "Mario Kart 8 Deluxe [0100152000022800][v1441792].nsp"));
         GameSearch.Hit h = GameSearch.find(SMALL, "[0100152000022800][v1376256].nsp").hits.get(0);
         eq(false, h.game.builds(h.file));

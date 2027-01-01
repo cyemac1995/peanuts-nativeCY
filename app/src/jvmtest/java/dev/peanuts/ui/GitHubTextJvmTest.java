@@ -78,6 +78,8 @@ public final class GitHubTextJvmTest {
         // numbered items, a table, fenced code
         eq("1. Install the APK.\n2. In Settings, choose your folder.\n|! Game | Update\n| Metroid Dread | 2.1.0",
                 outline("1. Install the APK.\n2. In Settings, choose your folder.\n\n| Game | Update |\n|---|---|\n| Metroid Dread | 2.1.0 |"));
+        eq("```\nexample\n```", outline("````md\n```\nexample\n```\n````"));
+        eq("~~~text\nline", outline("~~~\n~~~text\nline\n~~~~"));
         eq("TU_DEBUG=sysmem\n  x=1", outline("```sh\nTU_DEBUG=sysmem\n  x=1\n```"));
 
         // inline styles, escapes, an address without https
@@ -100,6 +102,9 @@ public final class GitHubTextJvmTest {
     }
 
     private static void companion() {
+        String noPeriod = "Example (010015100B514000), game version 1.2.1\n\nChanges";
+        eq("1.2.1", CompanionNotes.gameVersion(noPeriod));
+        eq("Changes", CompanionNotes.body(noPeriod));
         String mk = "Mario Kart 8 Deluxe (0100152000022000), game version 4.0.1, 4.0.0 or 3.0.3 (CTGP-DX v1.1.1 on 3.0.3).\n\n"
                 + "- Adds game version 4.0.1. Until now a 4.0.1 install showed the wrong-version card. Thanks to AntonyKor for the port.\n"
                 + "- Everything else is unchanged from 1.0.0.\n\n"
@@ -159,6 +164,8 @@ public final class GitHubTextJvmTest {
         eq("", release("<details><summary>Nothing inside</summary></details>"));
         eq("a\nb", release("a\n\n<!-- <details>\nhidden\n</details> -->\n\nb"));
         eq("a", release("a <!-- never closed <details>"));
+        eq("<!-- sample -->", GitHubText.parseRelease("```html\n<!-- sample -->\n```").get(0).text);
+        eq(2, GitHubText.parseRelease("```\n<!--\n```\n\nAfter").size());
         GitHubText.Block folded = GitHubText.parseRelease("<details open><summary>S</summary>\n\n![p](https://github.com/p.png)\n</details>").get(0);
         eq(GitHubText.Kind.DETAILS, folded.kind);
         eq("https://github.com/p.png", folded.inside.get(0).url);

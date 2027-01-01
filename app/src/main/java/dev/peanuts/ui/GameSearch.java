@@ -76,7 +76,7 @@ public final class GameSearch {
     }
 
     private static final Pattern ID = Pattern.compile("(?<![0-9a-f])(0[14][0-9a-f]{14})(?![0-9a-f])");
-    private static final Pattern VERSION = Pattern.compile("(?<![a-z0-9])v(\\d{1,10})(?![0-9])");
+    private static final Pattern VERSION = Pattern.compile("(?<![a-z0-9])v(\\d{1,10})(?![a-z0-9]|\\.\\d)");
     private static final Pattern ID_START = Pattern.compile("0[14][0-9a-f]{4,13}");
     private static final Pattern ROMAN = Pattern.compile("(X{0,3})(IX|IV|V?I{0,3})");
     private static final int CLOSE_MAX = 5;
@@ -192,9 +192,9 @@ public final class GameSearch {
 
     /** Lower case, accents off, apostrophes out, every other mark a space: "Pokémon Legends: Z-A" is "pokemon legends z a" */
     static String fold(String s) {
-        String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "").toLowerCase(Locale.ROOT);
+        String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD).replaceAll("(?<=\\p{IsLatin})\\p{M}+", "").toLowerCase(Locale.ROOT);
         n = n.replaceAll("['\u2019`]", "").replace("&", " and ");
-        return n.replaceAll("[^a-z0-9]+", " ").trim();
+        return Normalizer.normalize(n, Normalizer.Form.NFC).replaceAll("[^\\p{L}\\p{N}\\p{M}]+", " ").trim();
     }
 
     /**
