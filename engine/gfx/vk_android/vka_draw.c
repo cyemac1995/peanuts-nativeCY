@@ -403,8 +403,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     pn_vkb_bind_reuse_invalidate_ub(dst, n, V.ub_range);
     return 1;
 }
-// Clears waiting for the pass of their targets (vka_rp_clear), in order: the next draw over the same targets opens its pass with them (loadOp CLEAR, or vkCmdClearAttachments),
-// anything else does them outside a pass first (pc_flush), as before
+// Clears waiting for the pass of their targets (vka_rp_clear), in order: the next draw over the same targets opens its pass with them (loadOp CLEAR, or vkCmdClearAttachments), anything else does them outside a pass first (pc_flush), as before
 enum { NPC = 16 };
 static struct { int n, bar; p_set_rt rt; vka_pclear c[NPC]; } PC;   // bar: a game barrier came after a clear in it (PN_RG_RULE_CLEAR_KEEP)
 static void pc_flush(void) { int n = PC.n; PC.n = PC.bar = 0; for (int i = 0; i < n; i++) vka_clear_outside(&PC.c[i]); }
