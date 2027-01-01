@@ -72,6 +72,7 @@ functions! {
     vkBeginCommandBuffer(cmd: Handle, info: *const BeginInfo) -> i32;
     vkEndCommandBuffer(cmd: Handle) -> i32;
     vkQueueSubmit(queue: Handle, n: u32, info: *const SubmitInfo, fence: u64) -> i32;
+    vkCmdFillBuffer(cmd: Handle, buffer: u64, offset: u64, size: u64, word: u32);
     vkCreateFence(device: Handle, info: *const FenceInfo, a: Alloc, out: *mut u64) -> i32;
     vkDestroyFence(device: Handle, fence: u64, a: Alloc);
     vkWaitForFences(device: Handle, n: u32, fences: *const u64, all: u32, ns: u64) -> i32;
@@ -121,6 +122,27 @@ pub(super) unsafe fn to_host(cmd: Handle, from: u32, written: u32) {
     unsafe { vkCmdPipelineBarrier(cmd, from, STAGE_HOST, 0, 1, &b, 0, null(), 0, null()) }
 }
 
+pub(super) const LOAD_OP_LOAD: i32 = 0;
+pub(super) const LOAD_OP_DONT_CARE: i32 = 2;
+pub(super) const STORE_OP_STORE: i32 = 0;
+pub(super) const STORE_OP_DONT_CARE: i32 = 1;
+pub(super) const STORE_OP_NONE: i32 = 1_000_301_000;
+
+/// `VkRenderingAttachmentInfo`
+#[repr(C)]
+pub(super) struct RenderingAttachment {
+    pub stype: i32,
+    pub next: *const c_void,
+    pub view: u64,
+    pub layout: i32,
+    pub resolve_mode: u32,
+    pub resolve_view: u64,
+    pub resolve_layout: i32,
+    pub load_op: i32,
+    pub store_op: i32,
+    pub clear: [u32; 4],
+}
+
 /// `VkPhysicalDeviceFeatures2`
 #[repr(C)]
 pub(super) struct Features {
@@ -133,6 +155,7 @@ pub(super) struct Features {
 pub(super) const OCCLUSION_QUERY_PRECISE: usize = 23;
 pub(super) const STORAGE_IMAGE_EXTENDED_FORMATS: usize = 29;
 pub(super) const STORAGE_IMAGE_WRITE_ANY: usize = 32;
+pub(super) const SHADER_CLIP_DISTANCE: usize = 37;
 
 /// The features of the replay's device.
 pub(super) fn features() -> [u32; 55] {
