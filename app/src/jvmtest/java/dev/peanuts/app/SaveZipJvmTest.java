@@ -53,13 +53,36 @@ public final class SaveZipJvmTest {
         }
     }
 
+    private static void damagedCopy(File t) throws IOException {
+        File s = new File(t, "live"), bk = new File(t, "backups"), stamp = new File(t, "stamp");
+        write(new File(s, "slot"), "live");
+        File copy = SaveStore.backup(s, bk, "copy").dir;
+        write(new File(copy, "main/slot"), "lost");
+        check(!SaveStore.backedUp(s, bk), "a damaged copy cannot suppress a backup");
+        check(SaveStore.beforeNewBuild(s, List.of(), bk, "next", stamp, "v2").size() == 1,
+                "a new build replaces missing protection even if the old manifest matches");
+    }
+
     public static void main(String[] args) throws Exception {
         File t = new File(args[0]);
         where(t);
+        damagedCopy(new File(t, "damagedCopy"));
         roundTrip(t);
+        deviceOnly(new File(t, "deviceOnly"));
         unpacking(t);
+        changingParts(new File(t, "changingParts"));
         gone();
+        incompleteSet(new File(t, "incompleteSet"));
         System.out.println("ok " + n);
+    }
+
+    private static void deviceOnly(File t) throws IOException {
+        File bk = new File(t, "backups");
+        File only = new File(t, "only");
+        write(new File(SaveStore.device(only), "settings"), "device");
+        SaveStore.backup(only, bk, "only");
+        check(SaveStore.beforeNewBuild(only, List.of(), bk, "next", new File(t, "only-stamp"), "v3").isEmpty(),
+                "a device-only backup has no synthetic main folder");
     }
 
     static void where(File t) {
@@ -76,38 +99,93 @@ public final class SaveZipJvmTest {
         check(SaveZip.zipName("040074A01BF12000", "20261108-101010").equals("save-040074A01BF12000-20261108-101010.zip"), "zip name");
     }
 
+    private static void changingParts(File t) throws IOException {
+        File bk = new File(t, "backups");
+        // Introduce a new save part between the first scan and verification, without a timing race.
+        File changing = new File(t, "changing") {
+            private static final long serialVersionUID = 1L;
+            int scans;
+            @Override public String[] list() {
+                if (++scans == 2) {
+                    try { write(new File(SaveStore.device(this), "new"), "created during copy"); }
+                    catch (IOException e) { throw new AssertionError(e); }
+                }
+                return super.list();
+            }
+        };
+        write(new File(changing, "slot"), "one");
+        try { SaveStore.backupRunning(changing, bk, "running"); check(false, "a new device save invalidates the snapshot"); }
+        catch (IOException expected) { n++; }
+    }
+
     static void roundTrip(File t) throws IOException {
         File save = new File(t, "rt/saves/040074A01BF12000"), backups = new File(t, "rt/backups");
         write(new File(save, "user/slot0.bin"), "slot zero");
         write(new File(save, "system.dat"), "system");
         new File(save, "empty").mkdirs();
+        File nested = new File(save, "nested");
+        try { SaveStore.backup(save, nested, "bad"); check(false, "overlapping backup accepted"); }
+        catch (IOException expected) { n++; }
+        check(!nested.exists(), "refusing a backup leaves the save tree untouched");
         write(new File(SaveStore.device(save), "device.bin"), "device");
         SaveStore.Backup b = SaveStore.backup(save, backups, "20261108-101010");
+        File layout = new File(t, "layout.tsv");
+        for (String version : new String[] {"3", "bad", "2\nlayout\t1"}) {
+            write(layout, read(new File(backups, b.name + SaveStore.MANIFEST)).replace("layout\t2", "layout\t" + version));
+            try { SaveStore.readManifest(layout); check(false, "invalid layout accepted: " + version); }
+            catch (IOException expected) { n++; }
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         SaveZip.write(b.dir, out);
         byte[] zip = out.toByteArray();
         check(SaveZip.check(new ByteArrayInputStream(zip), b.dir) == null, "the zip reads back as the backup: " + SaveZip.check(new ByteArrayInputStream(zip), b.dir));
+        File duplicate = new File(t, "duplicate.tsv");
+        write(duplicate, read(new File(backups, b.name + SaveStore.MANIFEST)) + "d\tmain\n");
+        try { SaveStore.readManifest(duplicate); check(false, "a repeated path overwrote the original row"); }
+        catch (IOException expected) { n++; }
         // the zip's entries: the manifest and the backup folder
         List<String> names = new ArrayList<>();
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) { for (ZipEntry e; (e = z.getNextEntry()) != null; ) names.add(e.getName()); }
         check(names.contains("20261108-101010.manifest.tsv") && names.contains("20261108-101010/main/user/slot0.bin") && names.contains("20261108-101010/device/device.bin")
                 && names.contains("20261108-101010/main/empty/"), "zip entries " + names);
+        File sizes = new File(t, "sizes.tsv");
+        for (String size : new String[] {"bad", "-1", Long.toString(Long.MAX_VALUE)}) {
+            write(sizes, read(new File(backups, b.name + SaveStore.MANIFEST)).replace("\t6\tmain/system.dat", "\t" + size + "\tmain/system.dat"));
+            try { SaveStore.readManifest(sizes); check(false, "invalid file size accepted: " + size); }
+            catch (IOException expected) { n++; }
+        }
         // a changed byte, a missing file
         byte[] bad = zip(new String[][] {{"20261108-101010.manifest.tsv", read(new File(backups, "20261108-101010.manifest.tsv"))}, {"20261108-101010/main/user/slot0.bin", "slot zerO"}});
         String d = SaveZip.check(new ByteArrayInputStream(bad), b.dir);
         check(d != null, "a changed zip is caught: " + d);
         check(SaveZip.check(new ByteArrayInputStream(zip(new String[][] {{"x/y", "z"}})), b.dir).contains("manifest"), "a zip without the manifest is caught");
+        File legacy = new File(backups, "legacy");
+        write(new File(legacy, "slot"), "old layout");
+        SaveStore.Manifest m = SaveStore.scan(legacy);
+        m.layout = 1;
+        m.user = "1234567890abcdef1234567890abcdef";
+        SaveStore.writeManifest(m, new File(backups, "legacy" + SaveStore.MANIFEST));
+        check(SaveStore.userOf(SaveStore.source(legacy).manifest).equals(m.user), "legacy conversion keeps account identity");
         // import it into another save: unpacked, its manifest checked by SaveStore.source, restored
         File stage = new File(t, "rt/stage");
         SaveZip.unpack(new ByteArrayInputStream(zip), stage);
         File from = SaveZip.importRoot(stage);
         check(from.equals(new File(stage, "20261108-101010")), "a backup zip: its folder, beside its manifest " + from);
+        File unexpected = new File(t, "unexpected");
+        write(new File(unexpected, "main/slot"), "one");
+        write(new File(unexpected, "extra"), "two");
+        SaveStore.writeManifest(SaveStore.scan(unexpected), new File(t, "unexpected" + SaveStore.MANIFEST));
+        try { SaveStore.source(unexpected); check(false, "unrecognized save content was silently dropped"); }
+        catch (IOException expected) { n++; }
         File other = new File(t, "rt/other/040074A01BF12000");
         write(new File(other, "old.bin"), "old");
+        check(SaveStore.refuseSource(new File(other + ".restore", "sub"), other) != null,
+                "a staging subfolder cannot be its own restore source");
         SaveStore.Restored r = SaveStore.restore(from, other, new File(t, "rt/other-backups"), "20261108-111111");
         check(read(new File(other, "user/slot0.bin")).equals("slot zero") && !new File(other, "old.bin").exists() && read(new File(SaveStore.device(other), "device.bin")).equals("device"),
                 "restored from the imported zip, with the device save");
         check(r.before != null && new File(r.before.dir, "main/old.bin").isFile(), "the save it replaced was backed up first");
+        journalNames(new File(t, "journalNames"));
         // a damaged backup zip (the file changed, the manifest not): unpacked, then refused by SaveStore.source
         File stage2 = new File(t, "rt/stage2");
         SaveZip.unpack(new ByteArrayInputStream(bad), stage2);
@@ -116,6 +194,19 @@ public final class SaveZipJvmTest {
             check(false, "a damaged backup is restored");
         } catch (IOException e) {
             check(e.getMessage().contains("does not match its manifest") && read(new File(other, "user/slot0.bin")).equals("slot zero"), "a damaged backup is refused, the save unchanged: " + e.getMessage());
+        }
+        foreignTarget(new File(t, "foreignTarget"));
+    }
+
+    private static void journalNames(File t) throws IOException {
+        for (String name : new String[] {".dm-keep", "sub/.dm-old-slot"}) {
+            File root = new File(t, name), from = new File(root, "src"), dest = new File(root, "dest");
+            write(new File(dest, "slot"), "original");
+            write(new File(from, name), "new");
+            try { SaveStore.restore(from, dest, new File(root, "bk"), "now"); }
+            catch (IOException expected) { /* an unrepresentable save must fail before the swap */ }
+            check(new File(dest, "slot").isFile() && read(new File(dest, "slot")).equals("original")
+                    && !SaveStore.pending(dest), "refuse before replacing the save: " + name);
         }
     }
 
@@ -128,6 +219,13 @@ public final class SaveZipJvmTest {
             check(!new File(t, "evil").exists(), "nothing written outside");
         }
         check(refused(zip(new String[][] {}), new File(t, "empty")) != null, "an empty zip is refused");
+        check(refused(zip(new String[][] {{"empty/"}}), new File(t, "dirs")) != null, "a zip of folders alone is not a save");
+        File blank = new File(t, "blank"), dest = new File(t, "destination");
+        blank.mkdirs();
+        write(new File(dest, "slot"), "old");
+        try { SaveStore.restore(blank, dest, new File(t, "bk"), "now"); check(false, "an empty restore was accepted"); }
+        catch (IOException expected) { n++; }
+        check(read(new File(dest, "slot")).equals("old") && !SaveStore.pending(dest), "empty restore leaves the live save alone");
         // plain save zips
         File s1 = new File(t, "plain1");
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"slot0.bin", "a"}, {"sub/x", "b"}})), s1);
@@ -145,12 +243,40 @@ public final class SaveZipJvmTest {
         check(read(new File(r4, "slot0.bin")).equals("a") && read(new File(SaveStore.device(r4), "d.bin")).equals("d"), "a backup folder without its manifest: main/ and device/ laid out as a save " + r4);
     }
 
+    private static void incompleteSet(File t) throws IOException {
+        for (String kind : new String[] {"truncated", "missing"}) {
+            File root = new File(t, kind).getAbsoluteFile(), live = new File(root, "live"), stage = new File(root, "live.restore");
+            write(new File(live, "slot"), "before");
+            write(new File(stage, "slot"), "after");
+            File other = SaveStore.device(live);
+            String line = kind.equals("truncated") ? "broken" : other + "\t" + other + ".restore";
+            write(SaveStore.setFile(live), live + "\t" + stage + "\n" + line + "\n");
+            try { SaveStore.recover(live); }
+            catch (IOException expected) { /* the set must remain intact */ }
+            check(read(new File(live, "slot")).equals("before") && !SaveStore.marker(live, 1).exists()
+                    && SaveStore.setFile(live).isFile(), "validate the entire restore set before writing any marker: " + kind);
+        }
+    }
+
     static final class G implements GameList.View {
         final String id, dir;
         G(String id, String dir) { this.id = id; this.dir = dir; }
         public String titleId() { return id; }
         public String gameDir() { return dir; }
         public long used() { return 0; }
+    }
+
+    private static void foreignTarget(File t) throws IOException {
+        File live = new File(t, "live").getAbsoluteFile(), stage = new File(live + ".restore");
+        File other = new File(t, "elsewhere").getAbsoluteFile();
+        write(new File(live, "slot"), "before");
+        write(new File(stage, "slot"), "after");
+        write(new File(other + ".restore", "slot"), "other");
+        write(SaveStore.setFile(live), live + "\t" + stage + "\n" + other + "\t" + other + ".restore\n");
+        try { SaveStore.recover(live); check(false, "foreign target accepted"); }
+        catch (IOException expected) { n++; }
+        check(read(new File(live, "slot")).equals("before") && !SaveStore.marker(live, 1).exists()
+                && SaveStore.setFile(live).isFile(), "no marker written before validating later targets");
     }
 
     static void gone() {

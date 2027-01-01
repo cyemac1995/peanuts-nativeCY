@@ -109,12 +109,26 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ## File system and save data
 
+### A damaged save backup looks current
+
+- **Symptom:** the launcher skips a backup even though a file in the last copy has changed.
+- **Cause:** the in-game and pre-update checks compared the live save with the manifest without checking the stored files.
+- **Fix:** before skipping a backup, compare the stored tree with the same manifest in `SaveStore.matchesBackup`.
+- **Found on:** synthetic saves in `SaveZipJvmTest` on the JVM and a vivo iPA2693 running Android 17.
+
 ### Directory handle allocation failure
 
 - **Symptom:** the host crashes in `h_fs_OpenDirectory` when its folder-backed directory handle allocation fails.
 - **Cause:** `opendir` succeeded, but the following `calloc` of `dirh_t` was dereferenced without a null check. Returning early without cleanup would also leak the already-open `DIR`.
 - **Fix:** close the directory on allocation failure, preserve `errno` across cleanup, and return the existing filesystem failure through `err_res` before publishing a handle. The caller's output stays untouched, as on the other failed-open paths. `t_fs_directory.c` injects allocation failure in the real handler, checks the descriptor is closed and the output unchanged, then exercises successful open, count, read and close.
 - **Found on:** the [GCC audit in issue #313](https://github.com/seedds/nxnative/issues/313#issuecomment-6523656102), reproduced with a synthetic directory and allocation fault injection; no game-specific failure was reported.
+
+### An interrupted restore leaves a main and device save from different versions
+
+- **Symptom:** after an interrupted restore, only one part of a paired save is replaced.
+- **Cause:** the recovery code could read a partially written restore set and skip a missing copy.
+- **Fix:** `SaveStore` publishes the synced restore set in a single rename and checks every staged copy before repairing markers.
+- **Found on:** synthetic saves in `SaveZipJvmTest` on the JVM and a vivo iPA2693 running Android 17.
 
 ### RAM disk remount reports that the name is already mounted
 
