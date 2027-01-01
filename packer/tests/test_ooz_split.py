@@ -96,6 +96,48 @@ class Worker(Env):
         with mock.patch.object(rewrite_wait, 'wait', side_effect=RuntimeError('waited')):
             with self.assertRaisesRegex(RuntimeError, 'waited'): ue_ondevice.DeviceOodle('x', 'y', 'z')
 
+    def test_oodle_serve_fills_profile_path_when_unset(self):
+        import rewrite_wait, shader_split, ue_ondevice
+        mods = self.tmp / 'mods'; mods.mkdir()
+        prof = mods / 'profile.bin'
+        # Without profile.bin, DM_PROFILE_PATH stays unset.
+        self.assertNotIn('DM_PROFILE_PATH', ue_ondevice.host_env(str(mods), {}))
+        prof.write_bytes(b'RPNP')
+        # Missing or empty DM_PROFILE_PATH falls back to modules/profile.bin.
+        self.assertEqual(ue_ondevice.host_env(str(mods), {}), {'DM_OODLE_SERVE': '1', 'DM_PROFILE_PATH': str(prof)})
+        self.assertEqual(ue_ondevice.host_env(str(mods), {'DM_PROFILE_PATH': ''})['DM_PROFILE_PATH'], str(prof))
+        # Explicit DM_PROFILE_PATH is preserved.
+        self.assertEqual(ue_ondevice.host_env(str(mods), {'DM_PROFILE_PATH': '/explicit.bin'})['DM_PROFILE_PATH'], '/explicit.bin')
+
+        captured = []
+        class FakeProc:
+            def __init__(self, argv, **kw):
+                captured.append(kw.get('env', {}))
+                self.stdin = self.stdout = mock.Mock()
+                self.stdout.read.return_value = struct.pack('<Q', 0)
+            def poll(self): return 0
+            def wait(self, timeout=None): return 0
+            def kill(self): pass
+
+        old_prof = os.environ.get('DM_PROFILE_PATH')
+        try:
+            os.environ['DM_PROFILE_PATH'] = ''
+            with mock.patch.object(rewrite_wait, 'wait', lambda: None), mock.patch.object(subprocess, 'Popen', FakeProc):
+                dev = ue_ondevice.DeviceOodle(sys.executable, 'libnxhost.so', str(mods))
+                dev.close()
+                self.assertEqual(captured[-1]['DM_OODLE_SERVE'], '1')
+                self.assertEqual(captured[-1]['DM_PROFILE_PATH'], str(prof))
+                os.environ.update(DM_UE_HOST=sys.executable, DM_UE_HOST_LIB='libnxhost.so', DM_UE_MODULES=str(mods))
+                shader_split._OODLE = None
+                shader_split.oodle_ask(b'abc', 4)
+                shader_split.oodle_close()
+                self.assertEqual(captured[-1]['DM_OODLE_SERVE'], '1')
+                self.assertEqual(captured[-1]['DM_PROFILE_PATH'], str(prof))
+        finally:
+            if old_prof is None: os.environ.pop('DM_PROFILE_PATH', None)
+            else: os.environ['DM_PROFILE_PATH'] = old_prof
+            shader_split._OODLE = None
+
     def test_used_markers(self):
         import ooz_split
         tables.need(GAME_ID)
@@ -116,6 +158,32 @@ class Worker(Env):
         os.environ['DM_OODLE_OOZ'] = str(self.fake)
         self.assertFalse(ooz_split.begin(str(self.tmp / 'none.tsv'), []))
         self.assertIsNone(ooz_split.argv())
+
+    def test_identity_reads_virtual_nup_mains_and_separates_missing(self):
+        import hashlib, ooz_split
+        prof = self.tmp / 'shader_map.tsv'; prof.write_bytes(b'k\tvs\t0\n')
+        dump = self.tmp / 'dump'
+        for sub, tag in (('base', b'v101'), ('updates/65536', b'v102')):
+            exefs = dump / sub / 'exefs'; exefs.mkdir(parents=True)
+            (exefs / 'main').write_bytes(tag * 512)
+            (exefs / 'main.npdm').write_bytes(b'META' + b'\0' * 0x6c + bytes([0x80, 0, 0, 0, 0x20, 0, 0, 0]) + b'\0' * 8 + b'ACI0' + b'\0' * 12 + (0x01003F00163CE000).to_bytes(8, 'little') + b'\0' * 0x68)
+            (dump / sub / 'romfs').mkdir()
+        nup_file = self.tmp / 'game.nup'
+        r = subprocess.run([sys.executable, str(REPO / 'packer/nup_pack.py'), '--raw', str(dump), str(nup_file)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        os.environ['DM_OODLE_OOZ'] = str(self.fake)
+        id_base = ooz_split._identity(str(prof), [f'{nup_file}:base/exefs/main'])
+        id_upd = ooz_split._identity(str(prof), [f'{nup_file}:update/65536/exefs/main'])
+        self.assertNotEqual(id_base, id_upd, 'distinct main builds inside a .nup must not collide on the refusal marker')
+        # matches hashing the real bytes directly
+        expected = hashlib.sha256(repr((str(self.fake), None)).encode())
+        expected.update(hashlib.sha256(prof.read_bytes()).digest())
+        expected.update(hashlib.sha256(b'v101' * 512).digest())
+        self.assertEqual(id_base, expected.hexdigest())
+        # distinct missing paths must not collide either
+        miss_a = ooz_split._identity(str(prof), [str(self.tmp / 'missing_a')])
+        miss_b = ooz_split._identity(str(prof), [str(self.tmp / 'missing_b')])
+        self.assertNotEqual(miss_a, miss_b)
 
     def test_scan_results_kept_apart(self):
         import shader_split
