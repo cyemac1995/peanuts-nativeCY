@@ -26,6 +26,54 @@ use std::sync::{Mutex, PoisonError};
 pub(super) const RING: u32 = 16384;
 const BATCH: usize = 256;
 const PROOFS: u32 = 256;
+/// Effect `r#type` base for `DM_VK_OQ_COND`: `+ mode` (`0` = equal, `1` = not equal).
+pub(super) const OQ_AS_COND: u32 = 0x100;
+/// Adaptive occlusion culling hysteresis parameters (`DM_VK_OQ_AUTO`, gated on `TU_OQ_WFI=2`).
+pub(super) const OQA_EVERY: u64 = 120;
+pub(super) const OQA_PROBE: u64 = 8;
+pub(super) const OQA_WIN: u64 = 60;
+pub(super) const OQA_MIN_BLOCKS: u64 = 250;
+pub(super) const OQA_ON_PCT: u64 = 38;
+pub(super) const OQA_OFF_PCT: u64 = 35;
+
+/// Hysteresis state machine deciding when occlusion queries pay for themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct OqAutoState {
+    pub on: bool,
+    window_frame: u64,
+    last_frame: u64,
+    window_read: u64,
+    window_skip_draws: u64,
+}
+
+impl OqAutoState {
+    /// Returns `(skip_counting_now, transition)` where `transition` is `Some(new_on)` on a switch.
+    pub(super) fn evaluate(&mut self, frame: u64, gread: u64, gskipd: u64) -> (bool, Option<bool>) {
+        let mut transition = None;
+        if frame != self.last_frame {
+            self.last_frame = frame;
+            let elapsed = frame.saturating_sub(self.window_frame);
+            let window_len = if self.on { OQA_WIN } else { OQA_EVERY };
+            if elapsed >= window_len {
+                let rd = gread.saturating_sub(self.window_read);
+                let dr = gskipd.saturating_sub(self.window_skip_draws);
+                let min_blocks =
+                    OQA_MIN_BLOCKS.saturating_mul(if self.on { elapsed } else { OQA_PROBE });
+                let pct = if self.on { OQA_OFF_PCT } else { OQA_ON_PCT };
+                let now = rd >= min_blocks && dr.saturating_mul(100) >= rd.saturating_mul(pct);
+                if now != self.on {
+                    transition = Some(now);
+                }
+                self.on = now;
+                self.window_frame = frame;
+                self.window_read = gread;
+                self.window_skip_draws = gskipd;
+            }
+        }
+        let off = !self.on && frame.saturating_sub(self.window_frame) >= OQA_PROBE;
+        (off, transition)
+    }
+}
 
 /// `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
 pub const PN_VKB_OQS_COLOR: u32 = 1;
@@ -91,6 +139,15 @@ pub(super) struct Counter {
     fresh: AtomicBool,
     /// A query is active in the open pass.
     open: AtomicBool,
+    /// Segment muted by `DM_VK_OQ_COND`: its draws start no query and its report reads the condition.
+    muted: AtomicBool,
+    /// Render condition counter address captured by `DM_VK_OQ_COND` (`0` = none).
+    cond_addr: AtomicU64,
+    cond_mode: AtomicU32,
+    cond_draws0: AtomicU64,
+    /// `1 + draws_seen` when conditioning ended (`0` = still active).
+    cond_draws_end: AtomicU64,
+    draws_seen: AtomicU64,
     /// `q_seq + 1` when `draw` just opened a fresh `RING` query that has not yet seen another draw or `close`.
     fresh_oq: AtomicU64,
     /// Draws of the segment that count 1 sample each.
@@ -107,6 +164,12 @@ pub(super) struct Counter {
     oq_pred_copied: AtomicU64,
     /// `TU_OQ_WFI=2` active: batch contiguous 32-bit query copies in `vkCmdCopyQueryPoolResults`.
     tu_oq_wfi2: AtomicBool,
+    /// Current replay frame counter for `DM_VK_OQ_AUTO`.
+    frame: AtomicU64,
+    /// Hysteresis controller state for `DM_VK_OQ_AUTO`.
+    auto_state: Mutex<OqAutoState>,
+    /// Lock-free mirror of `auto_state.on` read by `add_up` on the completion thread.
+    auto_on: AtomicBool,
     /// The same for the queries of rule L6, and the generation of the one that is active.
     proof_head: AtomicU64,
     proof: AtomicU64,
@@ -186,6 +249,12 @@ impl Counter {
             counting: AtomicBool::new(false),
             fresh: AtomicBool::new(false),
             open: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            cond_addr: AtomicU64::new(0),
+            cond_mode: AtomicU32::new(0),
+            cond_draws0: AtomicU64::new(0),
+            cond_draws_end: AtomicU64::new(0),
+            draws_seen: AtomicU64::new(0),
             fresh_oq: AtomicU64::new(0),
             lost: AtomicU32::new(0),
             head: AtomicU64::new(0),
@@ -195,6 +264,15 @@ impl Counter {
             oq_pred_lo: AtomicU64::new(0),
             oq_pred_copied: AtomicU64::new(0),
             tu_oq_wfi2: AtomicBool::new(false),
+            frame: AtomicU64::new(0),
+            auto_state: Mutex::new(OqAutoState {
+                on: false,
+                window_frame: 0,
+                last_frame: 0,
+                window_read: 0,
+                window_skip_draws: 0,
+            }),
+            auto_on: AtomicBool::new(false),
             proof_head: AtomicU64::new(0),
             proof: AtomicU64::new(0),
             generation: AtomicU32::new(0),
@@ -357,11 +435,55 @@ impl Counter {
         }
     }
 
+    fn oq_auto_active(&self) -> bool {
+        if !self.tu_oq_wfi2.load(Relaxed) {
+            return false;
+        }
+        match rt_config::oq_auto_env() {
+            0 => false,
+            1 => true,
+            _ => crate::custom_driver::query_wait_skip(),
+        }
+    }
+
+    fn cond_begin(&self, addr: u64, mode: u32, enabled: bool) {
+        if self.cond_addr.load(Relaxed) != 0 {
+            self.cond_addr.store(0, Relaxed);
+            if self.lost.load(Relaxed) == 0 {
+                self.lose(1);
+            }
+            return;
+        }
+        if enabled
+            && addr != 0
+            && self.counting.load(Relaxed)
+            && self.fresh.load(Relaxed)
+            && !self.muted.load(Relaxed)
+            && !self.open.load(Relaxed)
+            && self.lost.load(Relaxed) == 0
+            && self.head.load(Relaxed) == self.first.load(Relaxed)
+            && self.draws_seen.load(Relaxed) == self.cond_draws0.load(Relaxed)
+        {
+            self.muted.store(true, Relaxed);
+            self.cond_addr.store(addr, Relaxed);
+            self.cond_mode.store(mode, Relaxed);
+            self.cond_draws_end.store(0, Relaxed);
+        }
+    }
+
+    fn cond_end(&self) {
+        if self.cond_addr.load(Relaxed) != 0 && self.cond_draws_end.load(Relaxed) == 0 {
+            self.cond_draws_end
+                .store(self.draws_seen.load(Relaxed).wrapping_add(1), Relaxed);
+        }
+    }
+
     /// Whether the next draw begins a query.
     pub fn begins(&self, cmd: Handle) -> bool {
         let head = self.head.load(Relaxed);
         self.counted()
             && self.counting.load(Relaxed)
+            && !self.muted.load(Relaxed)
             && !self.open.load(Relaxed)
             && !cmd.is_null()
             && !super::conditions::rc_active()
@@ -370,7 +492,9 @@ impl Counter {
 
     /// A draw is about to be recorded in the open pass.
     pub fn draw(&self, d: Option<&Device>, cmd: Handle) {
-        if !self.counting.load(Relaxed) || cmd.is_null() {
+        self.draws_seen
+            .store(self.draws_seen.load(Relaxed).wrapping_add(1), Relaxed);
+        if !self.counting.load(Relaxed) || self.muted.load(Relaxed) || cmd.is_null() {
             return;
         }
         if self.open.load(Relaxed) {
@@ -452,6 +576,53 @@ impl Counter {
         if self.state.load(Relaxed) == 0 || !self.on(h, d) {
             return;
         }
+        if self.oq_auto_active() {
+            let done_sub = super::completion::pn_vkb_reports_written();
+            let lo = self.oq_pred_lo.load(Relaxed);
+            let copied = self.oq_pred_copied.load(Relaxed);
+            let head = self.head.load(Relaxed);
+            let (gread, gskipd) =
+                super::predicate::rcg_ring_resolve_and_stats(done_sub, lo, copied, head, RING);
+            let frame = self.frame.load(Relaxed);
+            let (off, transition) = {
+                let mut state = self
+                    .auto_state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let res = state.evaluate(frame, gread, gskipd);
+                self.auto_on.store(state.on, Release);
+                res
+            };
+            if let Some(now) = transition {
+                h.log(format!(
+                    "occlusion queries: counting {} at frame {frame} ({gskipd} draws hidden of {gread} blocks tested)",
+                    if now { "on" } else { "off" }
+                ));
+            }
+            if off {
+                if !self.counting.load(Relaxed) {
+                    return;
+                }
+                self.close(d, cmd);
+                let (first, head) = (self.first.load(Relaxed), self.head.load(Relaxed));
+                if head > first && !cmd.is_null() {
+                    post(PnVkbEffect {
+                        kind: 6,
+                        q0: first,
+                        q1: head,
+                        ..PnVkbEffect::default()
+                    });
+                }
+                self.first.store(head, Relaxed);
+                self.counting.store(false, Relaxed);
+                self.muted.store(false, Relaxed);
+                self.fresh.store(false, Relaxed);
+                self.lost.store(0, Relaxed);
+                self.cond_addr.store(0, Relaxed);
+                self.cond_draws_end.store(0, Relaxed);
+                return;
+            }
+        }
         self.close(d, cmd);
         let (first, head) = (self.first.load(Relaxed), self.head.load(Relaxed));
         // the queries since the last report: no report reads them (after a hang they are not given back)
@@ -464,6 +635,11 @@ impl Counter {
             });
         }
         self.counting.store(true, Relaxed);
+        self.muted.store(false, Relaxed);
+        self.cond_addr.store(0, Relaxed);
+        self.cond_draws_end.store(0, Relaxed);
+        self.cond_draws0
+            .store(self.draws_seen.load(Relaxed), Relaxed);
         self.next_segment(true, 0);
     }
 
@@ -490,11 +666,49 @@ impl Counter {
             self.counting.store(true, Relaxed);
             self.next_segment(true, 1);
         }
+        let mut by = self.cond_addr.load(Relaxed);
+        let by_lost = self.lost.load(Relaxed);
+        let draws_now = self.draws_seen.load(Relaxed);
+        let draws_end = self.cond_draws_end.load(Relaxed);
+        let draws0 = self.cond_draws0.load(Relaxed);
+        if by != 0 && draws_end != 0 && draws_now.wrapping_add(1) != draws_end {
+            by = 0;
+        }
+        if self.muted.load(Relaxed) && self.lost.load(Relaxed) == 0 {
+            self.lose(1);
+        }
         self.close(d, cmd);
-        let seg = self.segment(kind, addr);
-        if addr != 0 && crate::effects::rc_gpu_enabled() {
-            let nq = (seg.q1 - seg.q0).min(u64::from(u32::MAX)) as u32;
-            crate::effects::stage_oq_report(addr, seg.q0, nq, seg.v, seg.mode != 0);
+        let seg = if by == 0 {
+            let s = self.segment(kind, addr);
+            if addr != 0 && crate::effects::rc_gpu_enabled() {
+                let nq = (s.q1 - s.q0).min(u64::from(u32::MAX)) as u32;
+                crate::effects::stage_oq_report(addr, s.q0, nq, s.v, s.mode != 0);
+            }
+            s
+        } else if draws_now == draws0 {
+            PnVkbEffect {
+                kind: 5,
+                mode: 1,
+                v: by_lost,
+                r#type: kind,
+                addr,
+                q0: 0,
+                q1: 0,
+            }
+        } else {
+            PnVkbEffect {
+                kind: 5,
+                mode: 1,
+                v: by_lost,
+                r#type: OQ_AS_COND + self.cond_mode.load(Relaxed),
+                addr,
+                q0: by,
+                q1: 0,
+            }
+        };
+        if self.cond_addr.swap(0, Relaxed) != 0 {
+            self.muted.store(false, Relaxed);
+            self.cond_draws_end.store(0, Relaxed);
         }
         post(seg);
         self.next_segment(false, 0);
@@ -515,7 +729,7 @@ impl Counter {
         if crate::effects::rc_gpu_enabled()
             && self.counted()
             && super::predicate::vka_rcg_ready() != 0
-            && super::predicate::oq_pred_ready(RING)
+            && super::predicate::oq_pred_ready(RING, self.tu_oq_wfi2.load(Relaxed))
         {
             let head = self.head.load(Relaxed);
             let prev_copied = self.oq_pred_copied.load(Relaxed);
@@ -531,6 +745,8 @@ impl Counter {
                     self.tu_oq_wfi2.load(Relaxed),
                 )
             {
+                let copy_sub = super::conditions::current_sub();
+                super::predicate::note_oq_copy_sub(copy_sub, head);
                 self.oq_pred_copied.store(head, Relaxed);
             }
         }
@@ -725,6 +941,22 @@ impl Counter {
                 }
             }
             drop(shared);
+            if e.r#type >= OQ_AS_COND {
+                let vis = match (
+                    super::conditions::read_counter_u64(e.q0),
+                    super::conditions::read_counter_u64(e.q0.wrapping_add(16)),
+                ) {
+                    (Some(a), Some(b)) => {
+                        if e.r#type == OQ_AS_COND {
+                            a == b
+                        } else {
+                            a != b
+                        }
+                    }
+                    _ => true,
+                };
+                sum = sum.wrapping_add(u64::from(vis));
+            }
             *total = if e.mode != 0 {
                 sum
             } else {
@@ -735,7 +967,13 @@ impl Counter {
                 if *total == 0 {
                     self.shared.zero.fetch_add(1, Relaxed);
                 }
-                h.store(e.addr, &[*total, ticks]);
+                let out_val = report_out_val(
+                    *total,
+                    self.oq_auto_active(),
+                    self.auto_on.load(Acquire),
+                    e.q1 > e.q0 || e.v != 0 || e.r#type >= OQ_AS_COND,
+                );
+                h.store(e.addr, &[out_val, ticks]);
             }
         } else if e.kind == 6 && e.q1 > e.q0 {
             let mut shared = self
@@ -796,6 +1034,17 @@ impl Counter {
         let precise = self.counted() && d.is_some_and(|d| d.d.precise);
         let state = self.state.load(Relaxed);
         (counts, state, precise, s.flying.swap(0, Relaxed))
+    }
+}
+
+/// Forces non-empty reports to `1` only when `DM_VK_OQ_AUTO` is active and has turned culling
+/// off (`!auto_on`). While `auto_on` is true, zero sample counts pass through unchanged.
+#[inline]
+fn report_out_val(total: u64, auto_active: bool, auto_on: bool, non_empty: bool) -> u64 {
+    if auto_active && !auto_on && non_empty {
+        1
+    } else {
+        total
     }
 }
 
@@ -903,6 +1152,22 @@ pub extern "C" fn pn_vkb_oq_report(cmd: *mut c_void, addr: u64, kind: u32) -> bo
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_open() -> bool {
     EXEC.counter.open.load(Relaxed)
+}
+
+/// Updates the replay frame index observed by `DM_VK_OQ_AUTO`.
+pub(crate) fn oq_set_frame(frame: u64) {
+    EXEC.counter.frame.store(frame, Relaxed);
+}
+
+/// Notifies the occlusion counter that a render condition opened (`DM_VK_OQ_COND`).
+pub(super) fn oq_cond_begin(addr: u64, mode: u32) {
+    EXEC.counter
+        .cond_begin(addr, mode, rt_config::oq_cond_env());
+}
+
+/// Notifies the occlusion counter that conditioning was explicitly enabled/disabled (`mode >= 2`).
+pub(super) fn oq_cond_end() {
+    EXEC.counter.cond_end();
 }
 
 /// Whether query `q_seq` is copied into the direct OQ predicate buffer and not yet overwritten.
@@ -1271,5 +1536,150 @@ mod tests {
         assert_eq!(c.proof_ready_for(2), 3);
         assert_eq!(c.proof_ready_for(3), 7);
         assert_eq!(c.proof_ready_cached.load(Relaxed), 7);
+    }
+
+    #[test]
+    fn oq_cond_mutes_single_condition_segment_and_handles_edge_cases() {
+        extern "C" fn stub_cfg() -> *const rt_config::PnEngineConfig {
+            std::ptr::null()
+        }
+        extern "C" fn stub_live() -> *mut rt_config::PnLiveControls {
+            std::ptr::null_mut()
+        }
+        unsafe extern "C" fn stub_log(_: *const c_char) {}
+        unsafe extern "C" fn stub_red_repeat() -> c_int {
+            0
+        }
+        extern "C" fn stub_u64() -> u64 {
+            0
+        }
+        extern "C" fn stub_bool() -> bool {
+            false
+        }
+        extern "C" fn stub_cint() -> c_int {
+            0
+        }
+        extern "C" fn stub_done(_: c_int) {}
+        extern "C" fn stub_span(_: u64, _: u64) {}
+        extern "C" fn stub_shadow_done(_: u64) {}
+        extern "C" fn stub_report_times(_: *mut u32) -> *const c_char {
+            std::ptr::null()
+        }
+        unsafe extern "C" fn stub_store(_: u64, _: *const c_void, _: usize) {}
+        unsafe extern "C" fn stub_event(_: *const PnVkbEffect) {}
+        let host = PnVkbExecHost {
+            cfg: stub_cfg,
+            live: stub_live,
+            log: stub_log,
+            red: stub_log,
+            red_repeat: stub_red_repeat,
+            now: stub_u64,
+            guest_now: stub_u64,
+            store: stub_store,
+            event: stub_event,
+            zero_counters: stub_bool,
+            report_times: stub_report_times,
+            floor_done: stub_done,
+            floor_span: stub_span,
+            sync_log: stub_bool,
+            shadow_on: stub_cint,
+            shadow_done: stub_shadow_done,
+        };
+        let c = Counter::new(Proofs::RULE_L6);
+        c.state.store(1, Relaxed);
+        c.shared.ready.store(RING.into(), Release);
+        let fake_cmd = std::ptr::dangling_mut::<c_void>();
+
+        // Disabled by default: cond_begin does not mute.
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, false);
+        assert!(!c.muted.load(Relaxed));
+        assert!(c.begins(fake_cmd));
+
+        // Enabled, zero draws -> normal empty segment (0 samples).
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, true);
+        assert!(c.muted.load(Relaxed));
+        assert!(!c.begins(fake_cmd));
+        let mut out = Vec::new();
+        assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
+        assert_eq!(out[0].r#type, 1);
+        assert_eq!((out[0].q0, out[0].q1, out[0].v), (0, 0, 0));
+        assert!(!c.muted.load(Relaxed));
+
+        // Enabled, draw under condition -> OQ_AS_COND + mode with no ring query started.
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, true);
+        c.draw(None, fake_cmd);
+        assert_eq!(c.head.load(Relaxed), 0);
+        out.clear();
+        assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
+        assert_eq!(out[0].r#type, OQ_AS_COND + 1);
+        assert_eq!(out[0].q0, 0x4000);
+
+        // Second condition in the same segment clears cond_addr and reports visible (type != OQ_AS_COND).
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, true);
+        c.cond_begin(0x4020, 0, true);
+        c.draw(None, fake_cmd);
+        out.clear();
+        assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
+        assert_eq!(out[0].r#type, 1);
+        assert_eq!(out[0].v, 1);
+    }
+
+    #[test]
+    fn oq_auto_hysteresis_probes_switches_on_at_38_and_off_below_35_or_low_blocks() {
+        let mut s = OqAutoState::default();
+        // Probe window frames 0..7 stay active.
+        for f in 0..OQA_PROBE {
+            assert_eq!(s.evaluate(f, 0, 0), (false, None));
+        }
+        // Frames 8..119 pause counting.
+        assert_eq!(s.evaluate(OQA_PROBE, 0, 0), (true, None));
+        assert_eq!(s.evaluate(OQA_EVERY - 1, 0, 0), (true, None));
+
+        // Frame 120: 2000 blocks tested (250 * 8), 38% hidden (760) -> switches ON.
+        assert_eq!(s.evaluate(OQA_EVERY, 2000, 760), (false, Some(true)));
+        assert!(s.on);
+
+        // Inside 60-frame active window: stays ON.
+        assert_eq!(s.evaluate(OQA_EVERY + 59, 5000, 800), (false, None));
+
+        // Frame 180: 15000 more blocks (250 * 60), 35% hidden (5250) -> stays ON (hysteresis).
+        assert_eq!(
+            s.evaluate(OQA_EVERY + OQA_WIN, 2000 + 15000, 760 + 5250),
+            (false, None)
+        );
+        assert!(s.on);
+
+        // Frame 240: 15000 more blocks, 34% hidden (5100) -> switches OFF.
+        assert_eq!(
+            s.evaluate(OQA_EVERY + 2 * OQA_WIN, 17000 + 15000, 6010 + 5100),
+            (false, Some(false))
+        );
+        assert!(!s.on);
+
+        // Frame 360: fewer than 250 * 8 = 2000 blocks even at 100% hidden -> stays OFF.
+        assert_eq!(
+            s.evaluate(2 * OQA_EVERY + 2 * OQA_WIN, 32000 + 1999, 11110 + 1999),
+            (false, None)
+        );
+        assert!(!s.on);
+        oq_set_frame(120);
+        assert_eq!(EXEC.counter.frame.load(Relaxed), 120);
+    }
+
+    #[test]
+    fn oq_auto_report_preserves_zero_when_on_and_forces_one_when_off() {
+        // Counting enabled (auto_on == true): *total == 0 stays 0.
+        assert_eq!(report_out_val(0, true, true, true), 0);
+        assert_eq!(report_out_val(42, true, true, true), 42);
+        // Culling turned off by auto (auto_on == false): non-empty report becomes 1.
+        assert_eq!(report_out_val(0, true, false, true), 1);
+        assert_eq!(report_out_val(7, true, false, true), 1);
+        // Empty segment or auto inactive: *total passes through unchanged.
+        assert_eq!(report_out_val(0, true, false, false), 0);
+        assert_eq!(report_out_val(0, false, false, true), 0);
     }
 }

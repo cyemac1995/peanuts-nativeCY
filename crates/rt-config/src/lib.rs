@@ -39,14 +39,17 @@ pub use online::{
     token_claim_for_provider, token_kid_for_provider, valid_id_token,
 };
 pub use parse::{
-    pn_engine_config_from_env, pn_rt_config_fadd_reduce_env, pn_rt_config_fd_alias_env,
-    pn_rt_config_force_no_null_desc_env, pn_rt_config_force_no_vstores_env,
-    pn_rt_config_gident_active, pn_rt_config_gident_env, pn_rt_config_hal_force_flags_env,
-    pn_rt_config_img_park_frames_env, pn_rt_config_light_atlas_prefetch_env, pn_rt_config_lsfg_env,
-    pn_rt_config_pool_handles_env, pn_rt_config_pool_swap_late_live_env,
-    pn_rt_config_rawload_env, pn_rt_config_red_repeat_env, pn_rt_config_selftest_frames_env,
-    pn_rt_config_set_gident_active, pn_rt_config_thermal_cap_env, pn_rt_config_tu_oq_wfi2_env,
-    PnConfigParseError,
+    gident_all_identity, latch_gident_all_identity, oq_auto_env, oq_cond_env,
+    parse_gpu_policy_extensions, pn_engine_config_from_env, pn_rt_config_fadd_reduce_env,
+    pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,
+    pn_rt_config_force_no_vstores_env, pn_rt_config_gident_active, pn_rt_config_gident_env,
+    pn_rt_config_hal_force_flags_env, pn_rt_config_img_park_frames_env,
+    pn_rt_config_light_atlas_prefetch_env, pn_rt_config_lsfg_env, pn_rt_config_pool_handles_env,
+    pn_rt_config_pool_swap_late_live_env, pn_rt_config_rawload_env, pn_rt_config_red_repeat_env,
+    pn_rt_config_selftest_frames_env, pn_rt_config_set_gident_active,
+    pn_rt_config_thermal_cap_env, pn_rt_config_tu_oq_wfi2_env, poison_gident_all_identity,
+    rawload_one_env, rawload_runs_env, rawload_window, set_rawload_window, GpuPolicyExtensions,
+    OqAutoPolicy, PnConfigParseError, PrewarmPickPolicy, RawloadWindow,
 };
 pub use policy::{
     pn_engine_config_default, pn_engine_config_for_baseline, pn_engine_config_is_zero_idle_cost,
@@ -731,13 +734,14 @@ thermal_cap_30fps = true
     #[test]
     fn pso_config_tight_ram_bounds() {
         let pso = PnPsoConfig::default();
-        assert_eq!(pso.prewarm_max, 8192);
+        assert_eq!(pso.prewarm_max, 16384);
         assert_eq!(pso.effective_prewarm_max(4096, false), 4096);
         assert_eq!(pso.effective_prewarm_max(6143, false), 4096);
         assert_eq!(pso.effective_prewarm_max(6144, false), 8192);
-        assert_eq!(pso.effective_prewarm_max(8192, false), 8192);
-        assert_eq!(pso.effective_prewarm_max(12288, false), 8192);
-        assert_eq!(pso.effective_prewarm_max(4096, true), 8192);
+        assert_eq!(pso.effective_prewarm_max(8191, false), 8192);
+        assert_eq!(pso.effective_prewarm_max(8192, false), 16384);
+        assert_eq!(pso.effective_prewarm_max(12288, false), 16384);
+        assert_eq!(pso.effective_prewarm_max(4096, true), 16384);
         assert_eq!(pso.effective_prefetch_mode(1, 4096, false), 0);
         assert_eq!(pso.effective_prefetch_mode(1, 6144, false), 1);
         assert_eq!(pso.effective_prefetch_mode(1, 8192, false), 1);

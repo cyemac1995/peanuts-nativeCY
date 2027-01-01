@@ -253,6 +253,7 @@ pub extern "C" fn pn_rt_env_refresh() {
     }
     // A string table read before the launcher's environment (DM_TEMP and its writable folder included) follows it.
     let _ = std::panic::catch_unwind(crate::strings::refresh_strings_if_read);
+    let _ = std::panic::catch_unwind(crate::parse::refresh_cached_oq_env);
 }
 
 /// What the launcher says of the game's clock, by the profile the app has.
@@ -1257,15 +1258,36 @@ pub unsafe extern "C" fn pn_rt_env_set_override(key: *const c_char, val: *const 
     if let Ok(mut guard) = global_store().write() {
         guard.set_override(k, ovr.as_deref());
     }
+    if matches!(k, "DM_VK_OQ_COND" | "DM_VK_OQ_AUTO" | "TU_OQ_WFI") {
+        let _ = std::panic::catch_unwind(crate::parse::refresh_cached_oq_env);
+    }
+}
+
+/// Resolves `DM_VK_PREWARM_PICK` with `auto_strong` semantics: when unset, empty, or set to
+/// `"auto_strong"`, the prewarm pick turns on only under RAM Saver Strong (`DM_VK_RAM_SAVER=2`).
+/// Invalid non-boolean strings safely return `false`.
+pub fn parse_prewarm_pick(raw: Option<&str>, ram_saver: Option<&str>) -> bool {
+    use crate::parse::parse_c_i32;
+    let is_strong = ram_saver.and_then(parse_c_i32) == Some(2);
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return is_strong;
+    };
+    if trimmed.eq_ignore_ascii_case("auto_strong") {
+        return is_strong;
+    }
+    matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes"
+    )
 }
 
 /// Read the prewarm policy once when opening the list or planning a run.
 pub fn prewarm_policy() -> (bool, u32, u32) {
-    use crate::parse::{parse_c_bool, parse_c_i32};
-    let enabled = get_var("DM_VK_PREWARM_PICK")
-        .as_deref()
-        .and_then(parse_c_bool)
-        .unwrap_or(false);
+    use crate::parse::parse_c_i32;
+    let enabled = parse_prewarm_pick(
+        get_var("DM_VK_PREWARM_PICK").as_deref(),
+        get_var("DM_VK_RAM_SAVER").as_deref(),
+    );
     let number = |key| get_var(key).as_deref().and_then(parse_c_i32);
     let percent = number("DM_VK_RAM_SAVER_PREWARM_PCT")
         .filter(|&v| v >= 0)
@@ -1273,6 +1295,20 @@ pub fn prewarm_policy() -> (bool, u32, u32) {
         .min(100);
     let ms = number("DM_VK_RAM_SAVER_PREWARM_MS").unwrap_or(50).max(0);
     (enabled, percent as u32, ms as u32)
+}
+
+#[test]
+fn prewarm_pick_auto_strong_respects_ram_saver_and_overrides() {
+    assert!(!parse_prewarm_pick(None, None));
+    assert!(!parse_prewarm_pick(None, Some("0")));
+    assert!(!parse_prewarm_pick(None, Some("1")));
+    assert!(parse_prewarm_pick(None, Some("2")));
+    assert!(!parse_prewarm_pick(Some("auto_strong"), Some("1")));
+    assert!(parse_prewarm_pick(Some("AUTO_STRONG"), Some("2")));
+    assert!(parse_prewarm_pick(Some("1"), Some("0")));
+    assert!(!parse_prewarm_pick(Some("0"), Some("2")));
+    assert!(!parse_prewarm_pick(Some("invalid"), Some("2")));
+    assert!(!parse_prewarm_pick(Some("2"), Some("2")));
 }
 
 /// Read once when opening the graphics pipelines. Mode 2 verifies hits against the full table.

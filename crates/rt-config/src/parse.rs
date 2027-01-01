@@ -60,6 +60,176 @@ fn parse_err(field: &str, val: &str, msg: &str) -> PnConfigParseError {
     }
 }
 
+/// Policy mode for adaptive occlusion culling (`[policies.gpu].oq_auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OqAutoPolicy {
+    Auto,
+    On,
+    Off,
+}
+
+/// Policy mode for startup prewarm selection (`[policies.gpu].prewarm_pick_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrewarmPickPolicy {
+    AutoStrong,
+    On,
+    Off,
+}
+
+/// Optional extended `[policies.gpu]` keys in `profile/runtime.toml` covering generic raw-load,
+/// occlusion-query, and prewarm knobs while preserving full backward compatibility with
+/// `pnk-runtime/1` manifests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuPolicyExtensions {
+    pub rawload_mode: Option<u32>,
+    pub rawload_one: Option<bool>,
+    pub rawload_runs: Option<bool>,
+    pub oq_cond: Option<bool>,
+    pub oq_auto: Option<OqAutoPolicy>,
+    pub prewarm_pick_mode: Option<PrewarmPickPolicy>,
+    pub prewarm_max: Option<u32>,
+}
+
+fn strip_toml_hash_comment(line: &str) -> &str {
+    let mut in_quote = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quote => escaped = true,
+            '"' => in_quote = !in_quote,
+            '#' if !in_quote => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn parse_toml_ext_bool(field: &str, raw: &str) -> Result<bool, PnConfigParseError> {
+    match raw.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(parse_err(field, other, "expected TOML boolean")),
+    }
+}
+
+fn parse_toml_ext_u32(field: &str, raw: &str) -> Result<u32, PnConfigParseError> {
+    let cleaned = raw.trim().replace('_', "");
+    cleaned
+        .parse::<u32>()
+        .map_err(|_| parse_err(field, raw.trim(), "expected non-negative integer"))
+}
+
+fn parse_toml_ext_str<'a>(field: &str, raw: &'a str) -> Result<&'a str, PnConfigParseError> {
+    let t = raw.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        Ok(&t[1..t.len() - 1])
+    } else {
+        Err(parse_err(field, t, "expected quoted TOML string"))
+    }
+}
+
+/// Parses optional typed `[policies.gpu]` extension keys directly from `runtime.toml`.
+/// Unknown keys are ignored here because `pnk_profile::parse_runtime_toml` validates the base
+/// schema.
+pub fn parse_gpu_policy_extensions(src: &str) -> Result<GpuPolicyExtensions, PnConfigParseError> {
+    let mut ext = GpuPolicyExtensions::default();
+    let mut in_gpu_section = false;
+    for (idx, raw_line) in src.lines().enumerate() {
+        let line = strip_toml_hash_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_gpu_section = line == "[policies.gpu]";
+            continue;
+        }
+        if !in_gpu_section {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let map_line = |mut e: PnConfigParseError| {
+            e.line = idx + 1;
+            e
+        };
+        match key {
+            "rawload_mode" => {
+                let mode = parse_toml_ext_u32("policies.gpu.rawload_mode", val).map_err(map_line)?;
+                if mode > 2 {
+                    return Err(map_line(parse_err(
+                        "policies.gpu.rawload_mode",
+                        val.trim(),
+                        "expected 0..=2",
+                    )));
+                }
+                ext.rawload_mode = Some(mode);
+            }
+            "rawload_one" => {
+                ext.rawload_one =
+                    Some(parse_toml_ext_bool("policies.gpu.rawload_one", val).map_err(map_line)?);
+            }
+            "rawload_runs" => {
+                ext.rawload_runs =
+                    Some(parse_toml_ext_bool("policies.gpu.rawload_runs", val).map_err(map_line)?);
+            }
+            "oq_cond" => {
+                ext.oq_cond =
+                    Some(parse_toml_ext_bool("policies.gpu.oq_cond", val).map_err(map_line)?);
+            }
+            "oq_auto" => {
+                let s = parse_toml_ext_str("policies.gpu.oq_auto", val).map_err(map_line)?;
+                ext.oq_auto = Some(match s {
+                    "auto" => OqAutoPolicy::Auto,
+                    "on" => OqAutoPolicy::On,
+                    "off" => OqAutoPolicy::Off,
+                    other => {
+                        return Err(map_line(parse_err(
+                            "policies.gpu.oq_auto",
+                            other,
+                            "expected auto, on, or off",
+                        )));
+                    }
+                });
+            }
+            "prewarm_pick_mode" => {
+                let s =
+                    parse_toml_ext_str("policies.gpu.prewarm_pick_mode", val).map_err(map_line)?;
+                ext.prewarm_pick_mode = Some(match s {
+                    "auto_strong" => PrewarmPickPolicy::AutoStrong,
+                    "on" => PrewarmPickPolicy::On,
+                    "off" => PrewarmPickPolicy::Off,
+                    other => {
+                        return Err(map_line(parse_err(
+                            "policies.gpu.prewarm_pick_mode",
+                            other,
+                            "expected auto_strong, on, or off",
+                        )));
+                    }
+                });
+            }
+            "prewarm_max" => {
+                let max = parse_toml_ext_u32("policies.gpu.prewarm_max", val).map_err(map_line)?;
+                if max > 65536 {
+                    return Err(map_line(parse_err(
+                        "policies.gpu.prewarm_max",
+                        val.trim(),
+                        "expected 0..=65536",
+                    )));
+                }
+                ext.prewarm_max = Some(max);
+            }
+            _ => {}
+        }
+    }
+    Ok(ext)
+}
+
 // ---- Shared C-Compatible Env Parsing Helpers ----
 
 #[inline]
@@ -1362,11 +1532,9 @@ impl PnEngineConfig {
 
     /// Parses a `profile/runtime.toml` string via `pnk_profile::parse_runtime_toml` into a `PnEngineConfig`.
     pub fn from_runtime_toml(src: &str) -> Result<Self, PnConfigParseError> {
-        let profile = parse_runtime_toml(src.as_bytes()).map_err(|e| PnConfigParseError {
-            line: 0,
-            message: e.to_string(),
-        })?;
-        Self::from_runtime_profile(&profile)
+        let mut cfg = Self::cool_baseline();
+        cfg.apply_runtime_toml(src)?;
+        Ok(cfg)
     }
 
     /// Parses a `profile/runtime.toml` payload via `pnk_profile::parse_runtime_toml` and applies it to `self`.
@@ -1375,7 +1543,12 @@ impl PnEngineConfig {
             line: 0,
             message: e.to_string(),
         })?;
-        self.apply_runtime_profile(&profile)
+        let ext = parse_gpu_policy_extensions(src)?;
+        self.apply_runtime_profile(&profile)?;
+        if let Some(max) = ext.prewarm_max {
+            self.pso.prewarm_max = max;
+        }
+        Ok(())
     }
 
     /// Applies a validated `pnk_profile::RuntimeProfile` into `self`.
@@ -1564,6 +1737,7 @@ impl PnEngineConfig {
 pub extern "C" fn pn_engine_config_from_env(baseline: u32, holds_mask: u64) -> PnEngineConfig {
     catch_unwind(|| {
         refresh_strings_from_env();
+        refresh_cached_oq_env();
         PnEngineConfig::from_env(baseline, holds_mask)
     })
     .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
@@ -1740,28 +1914,88 @@ pub fn pn_rt_config_fadd_reduce_env() -> bool {
     parse_fadd_reduce(env_nonempty("DM_VK_FADD_REDUCE").as_deref())
 }
 
+/// Verified guest virtual-address window and zero-page address for `DM_VK_RAWLOAD=2`.
+///
+/// Addresses whose upper 32-bit word lies in `[hi0, hi0 + nhi)` load directly from the guest
+/// virtual address; out-of-window addresses select `zero_addr`, a 16-byte-aligned zero-filled
+/// imported page so the shader performs no `gmem_map` lookup and no branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawloadWindow {
+    pub hi0: u32,
+    pub nhi: u32,
+    pub zero_addr: u64,
+}
+
+impl RawloadWindow {
+    /// Constructs a window matching the 4 GiB zero-page block form `(zhi << 32)`.
+    pub const fn from_zhi(hi0: u32, nhi: u32, zhi: u32) -> Self {
+        Self {
+            hi0,
+            nhi,
+            zero_addr: (zhi as u64) << 32,
+        }
+    }
+
+    /// Returns `true` when the window covers at least one 4 GiB block and `zero_addr` is non-null,
+    /// 16-byte aligned, and has room for a full 16-byte load without wrapping `u64::MAX`.
+    pub const fn is_valid(self) -> bool {
+        self.nhi > 0
+            && self.hi0.checked_add(self.nhi).is_some()
+            && self.zero_addr != 0
+            && (self.zero_addr & 0xf) == 0
+            && self.zero_addr.checked_add(16).is_some()
+    }
+
+    /// Returns `true` when `addr` falls inside `[hi0 << 32, (hi0 + nhi) << 32)`.
+    pub const fn contains(self, addr: u64) -> bool {
+        let hi = (addr >> 32) as u32;
+        hi.wrapping_sub(self.hi0) < self.nhi
+    }
+}
+
 /// Reads `DM_VK_RAWLOAD` (default `0`, opt-in):
 /// - `0`: disabled
 /// - `1`: caches the last matched `gmem_map` pool-table entry in six `Private` words around wide
 ///   16-byte raw global load helpers in `rt-pso`
-/// - `2`: runs as `1` (see [`parse_rawload`])
+/// - `2`: direct physical loads within a verified identity VA window (`gident_all_identity` +
+///   `rawload_window`), falling back to `1` whenever the probe has not passed or was poisoned
 pub fn pn_rt_config_rawload_env() -> u32 {
     parse_rawload(env_nonempty("DM_VK_RAWLOAD").as_deref())
 }
 
-/// shortcut: `2` (loads straight from the guest address) runs as `1`, until a probe import at start
-/// confirms that the GPU has guest memory at the same address. `DM_VK_GIDENT` being active does not
-/// say that: a refused import falls back to a placed map per segment, and the Ocarina of Time remake
-/// then read its lights from the wrong address (far too bright, Link almost black).
 fn parse_rawload(raw: Option<&str>) -> u32 {
     match raw.and_then(parse_c_u32) {
-        Some(1 | 2) => 1,
+        Some(1) => 1,
+        Some(2) => 2,
         _ => 0,
     }
 }
 
+/// Reads `DM_VK_RAWLOAD_ONE` (default `true` when `DM_VK_RAWLOAD=2` and verified identity is
+/// active): strips the redundant pool-table body from two-body vertex shaders.
+pub fn rawload_one_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_RAWLOAD_ONE").as_deref())
+}
+
+/// Reads `DM_VK_RAWLOAD_RUNS` (default `true` when `DM_VK_RAWLOAD=2` and verified identity is
+/// active): rewrites cached raw-load run helpers without a wide helper to direct windowed loads.
+pub fn rawload_runs_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_RAWLOAD_RUNS").as_deref())
+}
+
 /// Process-global latch indicating whether identity guest memory (`DM_VK_GIDENT`) is active.
 static GIDENT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sticky tri-state latch for all-identity guest memory verification:
+/// `0` = unprobed, `1` = verified (all imports identity, probe passed), `2` = poisoned permanently
+/// (a probe failed or a `PlacedMap` fallback occurred).
+static GIDENT_ALL_IDENTITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+static RAWLOAD_WINDOW: std::sync::RwLock<Option<RawloadWindow>> = std::sync::RwLock::new(None);
+
+const GIDENT_UNPROBED: u8 = 0;
+const GIDENT_VERIFIED: u8 = 1;
+const GIDENT_POISONED: u8 = 2;
 
 /// Reads `DM_VK_GIDENT` (`-1` auto/default, `0` off, `1` force on when extension is present).
 pub fn pn_rt_config_gident_env() -> i32 {
@@ -1782,9 +2016,146 @@ pub fn pn_rt_config_set_gident_active(active: bool) -> bool {
     GIDENT_ACTIVE.swap(active, std::sync::atomic::Ordering::AcqRel)
 }
 
-/// Returns whether `TU_OQ_WFI=2` is set in the process environment.
+/// Returns `true` only when the 1-page identity probe passed and no `PlacedMap` fallback poisoned
+/// the latch.
+pub fn gident_all_identity() -> bool {
+    GIDENT_ALL_IDENTITY.load(std::sync::atomic::Ordering::Acquire) == GIDENT_VERIFIED
+}
+
+/// Attempts to transition the sticky identity latch from unprobed (`0`) to verified (`1`).
+/// Returns `false` if the latch was already poisoned (`2`).
+pub fn latch_gident_all_identity() -> bool {
+    use std::sync::atomic::Ordering;
+    let mut slot = RAWLOAD_WINDOW
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match GIDENT_ALL_IDENTITY.compare_exchange(
+        GIDENT_UNPROBED,
+        GIDENT_VERIFIED,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => true,
+        Err(prev) => {
+            if prev == GIDENT_POISONED {
+                *slot = None;
+            }
+            prev == GIDENT_VERIFIED
+        }
+    }
+}
+
+/// Permanently clears/poisons the sticky all-identity latch and discards any installed window so
+/// subsequent shaders fall back to cached table lookups (`DM_VK_RAWLOAD=1`).
+pub fn poison_gident_all_identity() {
+    let mut slot = RAWLOAD_WINDOW
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    GIDENT_ALL_IDENTITY.store(GIDENT_POISONED, std::sync::atomic::Ordering::Release);
+    *slot = None;
+}
+
+/// Installs or clears the verified raw-load guest VA window (ignored once poisoned).
+pub fn set_rawload_window(win: Option<RawloadWindow>) {
+    let mut slot = RAWLOAD_WINDOW
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if GIDENT_ALL_IDENTITY.load(std::sync::atomic::Ordering::Acquire) == GIDENT_POISONED {
+        *slot = None;
+        return;
+    }
+    *slot = win.filter(|w| w.is_valid());
+}
+
+/// Returns the verified raw-load window if and only if `gident_all_identity()` is true.
+pub fn rawload_window() -> Option<RawloadWindow> {
+    if !gident_all_identity() {
+        return None;
+    }
+    let guard = RAWLOAD_WINDOW
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !gident_all_identity() {
+        return None;
+    }
+    *guard
+}
+
+const OQ_CACHE_UNSET_U8: u8 = 2;
+const OQ_CACHE_UNSET_I8: i8 = 2;
+static OQ_COND_CACHE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(OQ_CACHE_UNSET_U8);
+static OQ_AUTO_CACHE: std::sync::atomic::AtomicI8 =
+    std::sync::atomic::AtomicI8::new(OQ_CACHE_UNSET_I8);
+static TU_OQ_WFI2_CACHE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(OQ_CACHE_UNSET_U8);
+
+fn parse_oq_auto(raw: Option<&str>) -> i32 {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return 0;
+    };
+    if s.eq_ignore_ascii_case("auto") || s == "-1" {
+        return -1;
+    }
+    match parse_c_bool(s) {
+        Some(true) => 1,
+        Some(false) | None => 0,
+    }
+}
+
+/// Re-parses `DM_VK_OQ_COND`, `DM_VK_OQ_AUTO`, and `TU_OQ_WFI` into lock-free atomics so hot
+/// draw/reset/report paths never read the process environment or lock `env_store`.
+pub(crate) fn refresh_cached_oq_env() {
+    use std::sync::atomic::Ordering::Release;
+    let cond = env_nonempty("DM_VK_OQ_COND")
+        .as_deref()
+        .and_then(parse_c_bool)
+        .unwrap_or(false);
+    let auto = parse_oq_auto(env_nonempty("DM_VK_OQ_AUTO").as_deref());
+    let wfi2 = env_nonempty("TU_OQ_WFI").as_deref() == Some("2");
+    OQ_COND_CACHE.store(u8::from(cond), Release);
+    OQ_AUTO_CACHE.store(auto as i8, Release);
+    TU_OQ_WFI2_CACHE.store(u8::from(wfi2), Release);
+}
+
+/// Reads cached `DM_VK_OQ_COND` (default `false`, opt-in until verified on device): skips
+/// beginning an occlusion query for draws already guarded by a single render condition and derives
+/// the samples-passed report from that condition's counter pair.
+#[inline]
+pub fn oq_cond_env() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = OQ_COND_CACHE.load(Relaxed);
+    if v != OQ_CACHE_UNSET_U8 {
+        return v != 0;
+    }
+    refresh_cached_oq_env();
+    OQ_COND_CACHE.load(Relaxed) != 0
+}
+
+/// Reads cached `DM_VK_OQ_AUTO` (default `0` off; `auto`/`-1` enables only when the loaded custom
+/// driver advertises `supportsQueryWaitSkip` and `TU_OQ_WFI=2` is active; `1` enables gated on
+/// `TU_OQ_WFI=2`).
+#[inline]
+pub fn oq_auto_env() -> i32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = OQ_AUTO_CACHE.load(Relaxed);
+    if v != OQ_CACHE_UNSET_I8 {
+        return i32::from(v);
+    }
+    refresh_cached_oq_env();
+    i32::from(OQ_AUTO_CACHE.load(Relaxed))
+}
+
+/// Returns whether `TU_OQ_WFI=2` is cached from the process environment.
+#[inline]
 pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
-    env_nonempty("TU_OQ_WFI").as_deref() == Some("2")
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = TU_OQ_WFI2_CACHE.load(Relaxed);
+    if v != OQ_CACHE_UNSET_U8 {
+        return v != 0;
+    }
+    refresh_cached_oq_env();
+    TU_OQ_WFI2_CACHE.load(Relaxed) != 0
 }
 
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
@@ -1842,12 +2213,148 @@ mod texture_switch_tests {
     }
 
     #[test]
-    fn rawload_never_reads_guest_addresses_directly() {
+    fn rawload_parses_modes_0_1_2_and_rejects_others() {
         assert_eq!(parse_rawload(None), 0);
         assert_eq!(parse_rawload(Some("0")), 0);
         assert_eq!(parse_rawload(Some("1")), 1);
-        assert_eq!(parse_rawload(Some("2")), 1);
+        assert_eq!(parse_rawload(Some("2")), 2);
         assert_eq!(parse_rawload(Some("3")), 0);
+    }
+
+    #[test]
+    fn oq_cond_defaults_off_and_updates_cached_override() {
+        let k_cond = std::ffi::CString::new("DM_VK_OQ_COND").unwrap();
+        let v_on = std::ffi::CString::new("1").unwrap();
+        let v_off = std::ffi::CString::new("0").unwrap();
+        unsafe {
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), std::ptr::null());
+            assert!(!oq_cond_env());
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), v_on.as_ptr());
+            assert!(oq_cond_env());
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), v_off.as_ptr());
+            assert!(!oq_cond_env());
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), std::ptr::null());
+        }
+    }
+
+    #[test]
+    fn oq_auto_defaults_off_and_parses_explicit_auto_or_on() {
+        assert_eq!(parse_oq_auto(None), 0);
+        assert_eq!(parse_oq_auto(Some("")), 0);
+        assert_eq!(parse_oq_auto(Some("0")), 0);
+        assert_eq!(parse_oq_auto(Some("invalid")), 0);
+        assert_eq!(parse_oq_auto(Some("1")), 1);
+        assert_eq!(parse_oq_auto(Some("true")), 1);
+        assert_eq!(parse_oq_auto(Some("-1")), -1);
+        assert_eq!(parse_oq_auto(Some("auto")), -1);
+        assert_eq!(parse_oq_auto(Some("AUTO")), -1);
+        assert_eq!(oq_auto_env(), 0);
+        let k_auto = std::ffi::CString::new("DM_VK_OQ_AUTO").unwrap();
+        let v_auto = std::ffi::CString::new("auto").unwrap();
+        let v_on = std::ffi::CString::new("1").unwrap();
+        unsafe {
+            crate::env_store::pn_rt_env_set_override(k_auto.as_ptr(), v_auto.as_ptr());
+            assert_eq!(oq_auto_env(), -1);
+            crate::env_store::pn_rt_env_set_override(k_auto.as_ptr(), v_on.as_ptr());
+            assert_eq!(oq_auto_env(), 1);
+            crate::env_store::pn_rt_env_set_override(k_auto.as_ptr(), std::ptr::null());
+            assert_eq!(oq_auto_env(), 0);
+        }
+    }
+
+    #[test]
+    fn runtime_toml_gpu_policy_extensions_parse_and_validate() {
+        let toml = "\
+format = \"pnk-runtime/1\"\n\
+[engine]\n\
+family = \"custom\"\n\
+preset = \"custom_v1\"\n\
+[metadata]\n\
+baseline = 4\n\
+[policies.gpu]\n\
+rawload_mode = 2\n\
+rawload_one = true\n\
+rawload_runs = false\n\
+oq_cond = true\n\
+oq_auto = \"auto\"\n\
+prewarm_pick_mode = \"auto_strong\"\n\
+prewarm_max = 12288\n";
+        let ext = parse_gpu_policy_extensions(toml).expect("valid gpu extensions");
+        assert_eq!(ext.rawload_mode, Some(2));
+        assert_eq!(ext.rawload_one, Some(true));
+        assert_eq!(ext.rawload_runs, Some(false));
+        assert_eq!(ext.oq_cond, Some(true));
+        assert_eq!(ext.oq_auto, Some(OqAutoPolicy::Auto));
+        assert_eq!(ext.prewarm_pick_mode, Some(PrewarmPickPolicy::AutoStrong));
+        assert_eq!(ext.prewarm_max, Some(12288));
+
+        let cfg = PnEngineConfig::from_runtime_toml(toml).expect("runtime.toml applies");
+        assert_eq!(cfg.pso.prewarm_max, 12288);
+
+        // Existing pnk-runtime/1 manifests without extensions stay valid and untouched.
+        let minimal = "format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
+        let cfg_min = PnEngineConfig::from_runtime_toml(minimal).expect("minimal manifest");
+        assert_eq!(cfg_min.pso.prewarm_max, 16384);
+
+        // Invalid extension values fail closed.
+        for bad in [
+            "[policies.gpu]\nrawload_mode = 3\n",
+            "[policies.gpu]\noq_auto = \"maybe\"\n",
+            "[policies.gpu]\nprewarm_pick_mode = \"always\"\n",
+            "[policies.gpu]\nprewarm_max = 999999\n",
+        ] {
+            assert!(parse_gpu_policy_extensions(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rawload_window_validation_and_bounds() {
+        let win = RawloadWindow::from_zhi(0x10, 8, 0x20);
+        assert!(win.is_valid());
+        assert!(win.contains(0x10_0000_0000));
+        assert!(win.contains(0x17_ffff_fff0));
+        assert!(!win.contains(0x0f_ffff_fff0));
+        assert!(!win.contains(0x18_0000_0000));
+        assert!(!RawloadWindow::from_zhi(0x10, 0, 0x20).is_valid());
+        assert!(!RawloadWindow::from_zhi(0xffff_fffe, 4, 0x20).is_valid());
+        assert!(
+            !RawloadWindow {
+                hi0: 0x10,
+                nhi: 4,
+                zero_addr: 0x1008
+            }
+            .is_valid()
+        );
+        assert!(
+            !RawloadWindow {
+                hi0: 0x10,
+                nhi: 4,
+                zero_addr: 0
+            }
+            .is_valid()
+        );
+    }
+
+    #[test]
+    fn gident_all_identity_latch_is_sticky_on_poison() {
+        GIDENT_ALL_IDENTITY.store(GIDENT_UNPROBED, std::sync::atomic::Ordering::Release);
+        *RAWLOAD_WINDOW.write().unwrap() = None;
+        let win = RawloadWindow::from_zhi(0x10, 4, 0x20);
+        set_rawload_window(Some(win));
+        assert!(!gident_all_identity());
+        assert_eq!(rawload_window(), None);
+        assert!(latch_gident_all_identity());
+        assert!(gident_all_identity());
+        assert_eq!(rawload_window(), Some(win));
+        poison_gident_all_identity();
+        assert!(!gident_all_identity());
+        assert_eq!(rawload_window(), None);
+        assert!(!latch_gident_all_identity());
+        set_rawload_window(Some(win));
+        assert_eq!(rawload_window(), None);
+        // Leave latch clean in unprobed state for other tests in the same binary.
+        GIDENT_ALL_IDENTITY.store(GIDENT_UNPROBED, std::sync::atomic::Ordering::Release);
+        *RAWLOAD_WINDOW.write().unwrap() = None;
     }
 
     #[test]

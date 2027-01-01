@@ -8,10 +8,14 @@ mod loader;
 
 use core::ffi::{CStr, c_char};
 use core::slice;
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 static QUERY_WAIT_SKIP: AtomicBool = AtomicBool::new(false);
 static HOST_PTR_IMPORT: AtomicBool = AtomicBool::new(false);
+static QUERY_RESULT_STRIDE: AtomicU32 = AtomicU32::new(4);
+
+/// Maximum stride accepted from a driver's `meta.json` `queryResultStride` field.
+const MAX_QUERY_RESULT_STRIDE: u32 = 256;
 
 /// A custom driver was asked for and opened, but the system's runs in its place, as the library does not load. What was set for the custom one
 /// (its abilities, `TU_OQ_WFI`) does not hold then. Known once there is a Vulkan instance.
@@ -30,6 +34,274 @@ pub fn query_wait_skip() -> bool {
 /// Whether the loaded custom driver's `meta.json` advertised `"supportsHostPtrImport": true`.
 pub fn host_ptr_import() -> bool {
     HOST_PTR_IMPORT.load(Relaxed) && !fell_back()
+}
+
+/// Returns the loaded custom driver's occlusion query result stride in bytes (`4` by default, or
+/// e.g. `48` when `meta.json` advertises `"queryResultStride": 48` alongside
+/// `"supportsQueryWaitSkip": true`).
+pub fn query_result_stride() -> u32 {
+    if !query_wait_skip() {
+        return 4;
+    }
+    let s = QUERY_RESULT_STRIDE.load(Relaxed);
+    if s >= 4 && s % 4 == 0 && s <= MAX_QUERY_RESULT_STRIDE {
+        s
+    } else {
+        4
+    }
+}
+
+/// Minimal RFC 8259 cursor used to read top-level `"queryResultStride"` without adding a
+/// `serde_json` dependency edge to `rt-vk-backend` (`Cargo.lock` stays unchanged).
+#[cfg(any(test, all(unix, any(target_os = "android", feature = "c-driver"))))]
+struct JsonCursor<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+#[cfg(any(test, all(unix, any(target_os = "android", feature = "c-driver"))))]
+impl<'a> JsonCursor<'a> {
+    fn skip_ws(&mut self) {
+        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\r' | b'\n') {
+            self.i += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
+    }
+
+    fn parse_string(&mut self) -> Option<(&'a [u8], bool)> {
+        if self.peek() != Some(b'"') {
+            return None;
+        }
+        self.i += 1;
+        let start = self.i;
+        let mut escaped = false;
+        while self.i < self.b.len() {
+            let ch = self.b[self.i];
+            if ch < 0x20 {
+                return None;
+            }
+            if ch == b'"' {
+                let raw = &self.b[start..self.i];
+                self.i += 1;
+                return Some((raw, escaped));
+            }
+            if ch == b'\\' {
+                escaped = true;
+                self.i += 1;
+                let esc = *self.b.get(self.i)?;
+                self.i += 1;
+                match esc {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
+                    b'u' => {
+                        let end = self.i.checked_add(4)?;
+                        if end > self.b.len()
+                            || !self.b[self.i..end].iter().all(u8::is_ascii_hexdigit)
+                        {
+                            return None;
+                        }
+                        self.i = end;
+                    }
+                    _ => return None,
+                }
+                continue;
+            }
+            self.i += 1;
+        }
+        None
+    }
+
+    fn skip_number(&mut self) -> Option<Option<u32>> {
+        let start = self.i;
+        let neg = if self.peek() == Some(b'-') {
+            self.i += 1;
+            true
+        } else {
+            false
+        };
+        let first = *self.b.get(self.i)?;
+        if first == b'0' {
+            self.i += 1;
+        } else if first.is_ascii_digit() {
+            self.i += 1;
+            while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                self.i += 1;
+            }
+        } else {
+            return None;
+        }
+        let int_end = self.i;
+        let mut pure_int = !neg;
+        if self.peek() == Some(b'.') {
+            pure_int = false;
+            self.i += 1;
+            if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                self.i += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            pure_int = false;
+            self.i += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.i += 1;
+            }
+            if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                self.i += 1;
+            }
+        }
+        if !pure_int {
+            return Some(None);
+        }
+        let mut val = 0u32;
+        for &d in &self.b[start..int_end] {
+            val = val.checked_mul(10)?.checked_add(u32::from(d - b'0'))?;
+        }
+        Some(Some(val))
+    }
+
+    fn skip_value(&mut self, depth: usize) -> Option<Option<u32>> {
+        if depth > 32 {
+            return None;
+        }
+        self.skip_ws();
+        match self.peek()? {
+            b'"' => {
+                self.parse_string()?;
+                Some(None)
+            }
+            b'{' => {
+                self.i += 1;
+                self.skip_ws();
+                if self.peek() == Some(b'}') {
+                    self.i += 1;
+                    return Some(None);
+                }
+                loop {
+                    self.skip_ws();
+                    self.parse_string()?;
+                    self.skip_ws();
+                    if self.peek() != Some(b':') {
+                        return None;
+                    }
+                    self.i += 1;
+                    self.skip_value(depth + 1)?;
+                    self.skip_ws();
+                    match self.peek()? {
+                        b',' => self.i += 1,
+                        b'}' => {
+                            self.i += 1;
+                            return Some(None);
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b'[' => {
+                self.i += 1;
+                self.skip_ws();
+                if self.peek() == Some(b']') {
+                    self.i += 1;
+                    return Some(None);
+                }
+                loop {
+                    self.skip_value(depth + 1)?;
+                    self.skip_ws();
+                    match self.peek()? {
+                        b',' => self.i += 1,
+                        b']' => {
+                            self.i += 1;
+                            return Some(None);
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b't' => self
+                .b
+                .get(self.i..self.i + 4)
+                .filter(|s| *s == b"true")
+                .map(|_| {
+                    self.i += 4;
+                    None
+                }),
+            b'f' => self
+                .b
+                .get(self.i..self.i + 5)
+                .filter(|s| *s == b"false")
+                .map(|_| {
+                    self.i += 5;
+                    None
+                }),
+            b'n' => self
+                .b
+                .get(self.i..self.i + 4)
+                .filter(|s| *s == b"null")
+                .map(|_| {
+                    self.i += 4;
+                    None
+                }),
+            b'-' | b'0'..=b'9' => self.skip_number(),
+            _ => None,
+        }
+    }
+}
+
+/// Parses an optional top-level `"queryResultStride": <u32>` field from a driver's `meta.json`.
+/// Rejects nested objects, string values, unrelated fields mentioning the key, malformed JSON,
+/// and invalid/zero/unaligned/oversized strides (all safely fall back to `4`).
+#[cfg(any(test, all(unix, any(target_os = "android", feature = "c-driver"))))]
+pub(crate) fn parse_query_result_stride(meta: &[u8]) -> u32 {
+    let meta = meta.split(|b| *b == 0).next().unwrap_or(&[]);
+    let mut c = JsonCursor { b: meta, i: 0 };
+    c.skip_ws();
+    if c.peek() != Some(b'{') {
+        return 4;
+    }
+    c.i += 1;
+    c.skip_ws();
+    let mut found = 4u32;
+    if c.peek() == Some(b'}') {
+        return 4;
+    }
+    loop {
+        c.skip_ws();
+        let Some((key, escaped)) = c.parse_string() else {
+            return 4;
+        };
+        c.skip_ws();
+        if c.peek() != Some(b':') {
+            return 4;
+        }
+        c.i += 1;
+        let Some(int_val) = c.skip_value(1) else {
+            return 4;
+        };
+        if !escaped && key == b"queryResultStride" {
+            found = match int_val {
+                Some(v) if (4..=MAX_QUERY_RESULT_STRIDE).contains(&v) && v % 4 == 0 => v,
+                _ => 4,
+            };
+        }
+        c.skip_ws();
+        match c.peek() {
+            Some(b',') => c.i += 1,
+            Some(b'}') => {
+                c.i += 1;
+                break;
+            }
+            _ => return 4,
+        }
+    }
+    c.skip_ws();
+    if c.i == c.b.len() { found } else { 4 }
 }
 
 /// What `DM_VK_DRIVER` names.
@@ -395,5 +667,69 @@ mod tests {
         assert!(!d2.supports_host_ptr_import);
         assert!(!query_wait_skip());
         assert!(!host_ptr_import());
+    }
+
+    #[test]
+    fn meta_json_parses_query_result_stride_safely() {
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 48}"#),
+            48
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride" : 48, "name": "t"}"#),
+            48
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 256}"#),
+            256
+        );
+        assert_eq!(parse_query_result_stride(br#"{}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 0}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 5}"#), 4);
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 512}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": -48}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 48x}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": "48"}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 48.0}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 048}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"note": "\"queryResultStride\": 48", "ok": true}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"nested": {"queryResultStride": 48}}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"arr": [{"queryResultStride": 48}]}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"note": "a\"b", "queryResultStride": 48}"#),
+            48
+        );
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 48"#), 4);
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 48} trailing"#),
+            4
+        );
     }
 }
