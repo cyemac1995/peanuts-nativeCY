@@ -429,7 +429,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Consume 100% of finger movement immediately on the current VSync frame so the camera follows your finger with zero lag or post-swipe spin
             take = rem;
             float stepX = rSwipeRemX;
             float stepY = rSwipeRemY;
@@ -446,12 +445,21 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = take;
-            // Slow creeps (< 8px): 10 ticks (80ms) anti-stall bridge; fast swipes (>= 8px): 4 ticks (~33ms = 1 full 30fps game frame) so 30fps games never miss the 1.0 pulse
-            rSwipeHoldTicks = take < 8f ? 10 : 4;
+            float satStep = Math.max(1f, (dtMs * StickFloat.SWIPE_SCALE * physRef) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens)));
+            if (take <= satStep) {
+                // Restore exact original slow & steady swipe smoothing + 80ms (10-tick) anti-stall bridge
+                rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
+                rSwipeHoldTicks = 10;
+                take = rSwipeLastTake;
+            } else {
+                // Fast swipe (> 1.0 saturation): hold 1.0 for the exact number of ticks needed to match 0.65f camera angle displacement
+                rSwipeLastTake = take;
+                rSwipeHoldTicks = Math.max(4, Math.min(18, Math.round((take / satStep) * 0.65f)));
+            }
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            if (rSwipeLastTake < 8f) rSwipeLastTake *= 0.90f;
+            float satStep = Math.max(1f, (dtMs * StickFloat.SWIPE_SCALE * physRef) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens)));
+            if (rSwipeLastTake <= satStep) rSwipeLastTake *= 0.90f;
             take = rSwipeLastTake;
         } else {
             boolean wasLifted = rSwipeLifted;
@@ -1646,19 +1654,13 @@ void releaseTimed() {
             if (smode[s] == StickFloat.SWIPE) {   // 1:1 mouse-like residual pixel accumulator for Right-Stick Swipe only
                 if (!up && x == swX[s] && y == swY[s]) return;
                 if (up) {
-                    stopRightSwipe();
-                    x = waitX[s] + floatDx[s];
-                    y = waitY[s] + floatDy[s];
-                } else {
-                    rSwipeLifted = false;
-                    float dx = x - swX[s], dy = y - swY[s];
-                    swX[s] = x; swY[s] = y; swT[s] = t;
-                    if (dx != 0f || dy != 0f) {
-                        rSwipeRemX += dx;
-                        rSwipeRemY += dy;
-                        stepRightSwipe(System.nanoTime());
+                    float satStep = Math.max(1f, (8L * StickFloat.SWIPE_SCALE * Math.max(1f, 48f * unit())) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens)));
+                    if (rSwipeHoldTicks > 0 && rSwipeLastTake > satStep) {
+                        rSwipeLifted = true;
+                        rSwipeUpAction = action;
+                        android.view.Choreographer.getInstance().postFrameCallback(rSwipeFrame);
+                        return;
                     }
-                    return;
                 }
             } else { x += floatDx[s]; y += floatDy[s]; }
             if (up) { floatId[s] = -1; invalidate(); }   // drawn back home
