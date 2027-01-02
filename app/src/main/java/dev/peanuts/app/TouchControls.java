@@ -421,18 +421,14 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             stopRightSwipe();
             return;
         }
-        if (swT[1] > 0L && (android.os.SystemClock.uptimeMillis() - swT[1]) > 22L) {
-            rSwipeRemX = 0f;
-            rSwipeRemY = 0f;
-        }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
         float rad = Math.max(1f, floatR[1]);
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
-            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
-            take = Math.min(rem, maxStep);
+            // Drain up to 0.65f steady ceiling per tick so fast swipes match 0.65f camera displacement cleanly without clipping
+            float steadyCap = Math.max(8f, (0.65f * StickFloat.SWIPE_FRAME_MS * StickFloat.SWIPE_SCALE * physRef) / (8f * Math.max(0.25f, swipeSens)));
+            take = Math.min(rem, steadyCap);
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
             rSwipeRemX -= stepX;
@@ -449,7 +445,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
             rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
+            // Only bridge slow 1px creeps (< 8px); fast swipes (>= 8px) set 0 hold ticks so there is zero bounce when they finish
+            rSwipeHoldTicks = take < 8f ? 10 : 0;
             take = rSwipeLastTake;
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
