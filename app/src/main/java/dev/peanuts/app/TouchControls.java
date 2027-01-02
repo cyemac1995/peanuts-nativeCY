@@ -426,9 +426,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Cap per-tick drain near StickFloat's saturation limit using (swipeSens + 0.70f) above 0.81 so fast flicks conserve full turn angle
-            float fastSens = swipeSens + 0.70f;
-            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, fastSens));
+            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
+            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
             take = Math.min(rem, maxStep);
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
@@ -445,11 +444,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = take;
-            rSwipeHoldTicks = 1;  // 1-tick (8ms) single-frame bridge only; stops immediately when finger rests, matching 1:1 Touch-Gyro
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
+            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
+            take = rSwipeLastTake;
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.35f;
+            rSwipeLastTake *= 0.90f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
