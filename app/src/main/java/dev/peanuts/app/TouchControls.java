@@ -429,13 +429,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Drain up to 0.65f steady ceiling per tick so fast swipes match 0.65f camera displacement cleanly without clipping
-            float steadyCap = Math.max(8f, (0.65f * StickFloat.SWIPE_FRAME_MS * StickFloat.SWIPE_SCALE * physRef) / (8f * Math.max(0.25f, swipeSens)));
-            take = Math.min(rem, steadyCap);
-            float stepX = (rSwipeRemX / rem) * take;
-            float stepY = (rSwipeRemY / rem) * take;
-            rSwipeRemX -= stepX;
-            rSwipeRemY -= stepY;
+            // Consume 100% of finger movement immediately on the current VSync frame so the camera follows your finger with zero lag or post-swipe spin
+            take = rem;
+            float stepX = rSwipeRemX;
+            float stepY = rSwipeRemY;
+            rSwipeRemX = 0f;
+            rSwipeRemY = 0f;
             float uX = stepX / take, uY = stepY / take;
             if ((rSwipeVecX == 0f && rSwipeVecY == 0f) || (uX * rSwipeVecX + uY * rSwipeVecY) < -0.35f) {
                 rSwipeVecX = uX;
@@ -1648,12 +1647,6 @@ void releaseTimed() {
             if (smode[s] == StickFloat.SWIPE) {   // 1:1 mouse-like residual pixel accumulator for Right-Stick Swipe only
                 if (!up && x == swX[s] && y == swY[s]) return;
                 if (up) {
-                    if (Math.hypot(rSwipeRemX, rSwipeRemY) > 0.5f) {
-                        rSwipeLifted = true;
-                        rSwipeUpAction = action;
-                        stepRightSwipe(System.nanoTime());
-                        return;
-                    }
                     stopRightSwipe();
                     x = waitX[s] + floatDx[s];
                     y = waitY[s] + floatDy[s];
