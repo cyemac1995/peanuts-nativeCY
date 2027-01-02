@@ -421,17 +421,22 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             stopRightSwipe();
             return;
         }
+        if (swT[1] > 0L && (android.os.SystemClock.uptimeMillis() - swT[1]) > 22L) {
+            rSwipeRemX = 0f;
+            rSwipeRemY = 0f;
+        }
         float rem = (float) Math.hypot(rSwipeRemX, rSwipeRemY);
         float rad = Math.max(1f, floatR[1]);
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Drain 100% of displacement immediately on the current VSync frame so camera stops the instant your finger stops on screen
-            take = rem;
-            float stepX = rSwipeRemX;
-            float stepY = rSwipeRemY;
-            rSwipeRemX = 0f;
-            rSwipeRemY = 0f;
+            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
+            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
+            take = Math.min(rem, maxStep);
+            float stepX = (rSwipeRemX / rem) * take;
+            float stepY = (rSwipeRemY / rem) * take;
+            rSwipeRemX -= stepX;
+            rSwipeRemY -= stepY;
             float uX = stepX / take, uY = stepY / take;
             if ((rSwipeVecX == 0f && rSwipeVecY == 0f) || (uX * rSwipeVecX + uY * rSwipeVecY) < -0.35f) {
                 rSwipeVecX = uX;
@@ -443,11 +448,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = take;
-            rSwipeHoldTicks = 2;   // 16ms (2-tick) anti-stall bridge for slow 1px drags; stops immediately within 1 frame when finger stops
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
+            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
+            take = rSwipeLastTake;
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.65f;
+            rSwipeLastTake *= 0.90f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
@@ -603,15 +609,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (kind[i] != BUTTON) continue;
             ControlsDoc.Control ct = list.get(src[i]);
             String cid = ct.id == null ? "" : ct.id.toLowerCase(java.util.Locale.ROOT);
-            boolean match = gyroButtons.contains(cid);
-            if (!match && ct.presses != null) {
-                for (String pr : ct.presses) {
-                    if (pr != null && gyroButtons.contains(pr.toLowerCase(java.util.Locale.ROOT))) { match = true; break; }
-                }
-            }
-            if (!match) continue;
+            if (!gyroButtons.contains(cid)) continue;
             float d = (float) Math.hypot(x - cx[i], y - cy[i]);
-            if (d <= r[i] * 1.25f && d < bestD) { best = i; bestD = d; }
+            if (d <= r[i] * 1.15f && d < bestD) { best = i; bestD = d; }
         }
         return best;
     }
