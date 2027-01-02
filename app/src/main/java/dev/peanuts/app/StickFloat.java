@@ -86,8 +86,8 @@ final class StickFloat {
         if (dist < 0.0001f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float rawBase = dist * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
-        // <= 0.81 radius (rawBase <= 0.765): uses user swipeSens; > 0.81: always +70% (sens + 0.70f) above swipeSens
-        float raw = rawBase <= 0.765f ? Math.min(1f, rawBase * sens) : Math.min(1f, rawBase * (sens + 0.70f));
+        // <= 0.81 speed (rawBase <= 0.765): uses user swipeSens; > 0.81: climbs continuously from boundary at (sens + 0.70f) with zero step jump
+        float raw = rawBase <= 0.765f ? Math.min(1f, rawBase * sens) : Math.min(1f, 0.765f * sens + (rawBase - 0.765f) * (sens + 0.70f));
         float nx = dx / dist, ny = -ady / dist;
         // Pure continuous 2D Cartesian (x, y) point mapping: zero axis zero-clamps or floor plateaus so sine waves & curves never snap to X/Y
         float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
