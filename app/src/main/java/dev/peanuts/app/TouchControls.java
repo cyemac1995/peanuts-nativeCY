@@ -1661,6 +1661,19 @@ void releaseTimed() {
                         android.view.Choreographer.getInstance().postFrameCallback(rSwipeFrame);
                         return;
                     }
+                    stopRightSwipe();
+                    x = waitX[s] + floatDx[s];
+                    y = waitY[s] + floatDy[s];
+                } else {
+                    rSwipeLifted = false;
+                    float dx = x - swX[s], dy = y - swY[s];
+                    swX[s] = x; swY[s] = y; swT[s] = t;
+                    if (dx != 0f || dy != 0f) {
+                        rSwipeRemX += dx;
+                        rSwipeRemY += dy;
+                        stepRightSwipe(System.nanoTime());
+                    }
+                    return;
                 }
             } else { x += floatDx[s]; y += floatDy[s]; }
             if (up) { floatId[s] = -1; invalidate(); }   // drawn back home
