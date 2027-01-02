@@ -377,8 +377,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     // 125Hz anti-pulse Right-Stick Swipe integrator (bridges 1px digitizer gaps + 80ms 360-degree direction lock)
     private float rSwipeRemX, rSwipeRemY, rSwipeVecX, rSwipeVecY, rSwipeLastTake;
     private int rSwipeHoldTicks;
-    private boolean rSwipeLifted;
-    private int rSwipeUpAction = MotionEvent.ACTION_POINTER_UP;
     private long rSwipeLastFrameNs;
     private final android.view.Choreographer.FrameCallback rSwipeFrame = frameTimeNanos -> stepRightSwipe(frameTimeNanos);
     private int btnSwipePtrId = -1;
@@ -387,7 +385,6 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         rSwipeLastFrameNs = 0L;
         rSwipeRemX = rSwipeRemY = rSwipeVecX = rSwipeVecY = rSwipeLastTake = 0f;
         rSwipeHoldTicks = 0;
-        rSwipeLifted = false;
     }
     private void startBtnRightSwipe(int pid) {
         if (!host || !input) return;
@@ -429,11 +426,13 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            take = rem;
-            float stepX = rSwipeRemX;
-            float stepY = rSwipeRemY;
-            rSwipeRemX = 0f;
-            rSwipeRemY = 0f;
+            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
+            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
+            take = Math.min(rem, maxStep);
+            float stepX = (rSwipeRemX / rem) * take;
+            float stepY = (rSwipeRemY / rem) * take;
+            rSwipeRemX -= stepX;
+            rSwipeRemY -= stepY;
             float uX = stepX / take, uY = stepY / take;
             if ((rSwipeVecX == 0f && rSwipeVecY == 0f) || (uX * rSwipeVecX + uY * rSwipeVecY) < -0.35f) {
                 rSwipeVecX = uX;
@@ -445,39 +444,16 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            float satStep = Math.max(1f, (0.65f * dtMs * StickFloat.SWIPE_SCALE * physRef) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens)));
-            if (take <= satStep) {
-                // Restore exact original slow & steady swipe smoothing + 80ms (10-tick) anti-stall bridge (<= 0.65f)
-                rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-                rSwipeHoldTicks = 10;
-                take = rSwipeLastTake;
-            } else {
-                // Strictly above 0.65f: accumulate proportional hold ticks so total camera angle equals 0.65f steady displacement
-                int addTicks = Math.max(4, Math.round((take / satStep) * 0.88f));
-                rSwipeLastTake = Math.max(rSwipeLastTake, take);
-                rSwipeHoldTicks = Math.min(36, rSwipeHoldTicks + addTicks);
-            }
+            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
+            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
+            take = rSwipeLastTake;
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            float satStep = Math.max(1f, (0.65f * dtMs * StickFloat.SWIPE_SCALE * physRef) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens)));
-            if (rSwipeLastTake <= satStep) {
-                rSwipeLastTake *= 0.90f;
-                take = rSwipeLastTake;
-            } else {
-                take = rSwipeLastTake;
-                if (rSwipeHoldTicks == 0) rSwipeLastTake = 0f;
-            }
+            rSwipeLastTake *= 0.90f;
+            take = rSwipeLastTake;
         } else {
-            boolean wasLifted = rSwipeLifted;
-            int pid = floatId[1];
-            int upAct = rSwipeUpAction;
             stopRightSwipe();
-            give(MotionEvent.ACTION_MOVE, pid, (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
-            if (wasLifted) {
-                give(upAct, pid, (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
-                floatId[1] = -1;
-                invalidate();
-            }
+            give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
             if (tried != null) poll();
             return;
         }
@@ -1660,18 +1636,10 @@ void releaseTimed() {
             if (smode[s] == StickFloat.SWIPE) {   // 1:1 mouse-like residual pixel accumulator for Right-Stick Swipe only
                 if (!up && x == swX[s] && y == swY[s]) return;
                 if (up) {
-                    float satStep = Math.max(1f, (0.65f * 8L * StickFloat.SWIPE_SCALE * Math.max(1f, 48f * unit())) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens)));
-                    if (rSwipeHoldTicks > 0 && rSwipeLastTake > satStep) {
-                        rSwipeLifted = true;
-                        rSwipeUpAction = action;
-                        android.view.Choreographer.getInstance().postFrameCallback(rSwipeFrame);
-                        return;
-                    }
                     stopRightSwipe();
                     x = waitX[s] + floatDx[s];
                     y = waitY[s] + floatDy[s];
                 } else {
-                    rSwipeLifted = false;
                     float dx = x - swX[s], dy = y - swY[s];
                     swX[s] = x; swY[s] = y; swT[s] = t;
                     if (dx != 0f || dy != 0f) {
@@ -1763,12 +1731,6 @@ void releaseTimed() {
                     if (haptics) pressFeel.play();
                     invalidate();
                     break;
-                }
-                if (rSwipeLifted && floatId[1] >= 0 && e.getX(i) >= getWidth() / 2f) {
-                    int oldId = floatId[1], oldAct = rSwipeUpAction;
-                    stopRightSwipe();
-                    give(oldAct, oldId, (waitX[1] + floatDx[1]) / getWidth(), (waitY[1] + floatDy[1]) / getHeight(), 0);
-                    floatId[1] = -1;
                 }
                 int fs = (smode[0] != StickFloat.FIXED || smode[1] != StickFloat.FIXED) && active()   // inactive: the touchscreen's; Hidden and Swipe: a stick takes its half
                         ? StickFloat.pick(n, kind, stick, cx, cy, r, floatId, e.getX(i), e.getY(i), smode, getWidth() / 2f) : -1;
