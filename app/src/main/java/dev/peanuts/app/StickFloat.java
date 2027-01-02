@@ -87,8 +87,8 @@ final class StickFloat {
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
         float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
         float baseRaw = dist * k;
-        // Leave slow & steady swipes (<= 0.65) untouched; scale sensitivity infinitely in proportion to finger speed above 0.65
-        float velBoost = baseRaw > 0.65f ? (baseRaw / 0.65f) : 1f;
+        // Leave slow & steady swipes (<= 0.65) untouched; multiply sensitivity above 0.65 so fast swipes hit 1.0 immediately
+        float velBoost = baseRaw > 0.65f ? (1.55f * (baseRaw / 0.65f)) : 1f;
         float raw = Math.min(1f, baseRaw * velBoost);
         float nx = dx / dist, ny = -ady / dist;
         // Pure continuous 2D Cartesian (x, y) point mapping: zero axis zero-clamps or floor plateaus so sine waves & curves never snap to X/Y

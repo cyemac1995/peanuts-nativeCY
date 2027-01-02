@@ -377,6 +377,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     // 125Hz anti-pulse Right-Stick Swipe integrator (bridges 1px digitizer gaps + 80ms 360-degree direction lock)
     private float rSwipeRemX, rSwipeRemY, rSwipeVecX, rSwipeVecY, rSwipeLastTake;
     private int rSwipeHoldTicks;
+    private boolean rSwipeLifted;
+    private int rSwipeUpAction = MotionEvent.ACTION_POINTER_UP;
     private long rSwipeLastFrameNs;
     private final android.view.Choreographer.FrameCallback rSwipeFrame = frameTimeNanos -> stepRightSwipe(frameTimeNanos);
     private int btnSwipePtrId = -1;
@@ -385,6 +387,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         rSwipeLastFrameNs = 0L;
         rSwipeRemX = rSwipeRemY = rSwipeVecX = rSwipeVecY = rSwipeLastTake = 0f;
         rSwipeHoldTicks = 0;
+        rSwipeLifted = false;
     }
     private void startBtnRightSwipe(int pid) {
         if (!host || !input) return;
@@ -453,8 +456,16 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             rSwipeLastTake *= 0.90f;
             take = rSwipeLastTake;
         } else {
+            boolean wasLifted = rSwipeLifted;
+            int pid = floatId[1];
+            int upAct = rSwipeUpAction;
             stopRightSwipe();
-            give(MotionEvent.ACTION_MOVE, floatId[1], (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
+            give(MotionEvent.ACTION_MOVE, pid, (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
+            if (wasLifted) {
+                give(upAct, pid, (waitX[1] + floatDx[1]) / w, (waitY[1] + floatDy[1]) / h, 0);
+                floatId[1] = -1;
+                invalidate();
+            }
             if (tried != null) poll();
             return;
         }
@@ -1637,10 +1648,17 @@ void releaseTimed() {
             if (smode[s] == StickFloat.SWIPE) {   // 1:1 mouse-like residual pixel accumulator for Right-Stick Swipe only
                 if (!up && x == swX[s] && y == swY[s]) return;
                 if (up) {
+                    if (Math.hypot(rSwipeRemX, rSwipeRemY) > 0.5f) {
+                        rSwipeLifted = true;
+                        rSwipeUpAction = action;
+                        stepRightSwipe(System.nanoTime());
+                        return;
+                    }
                     stopRightSwipe();
                     x = waitX[s] + floatDx[s];
                     y = waitY[s] + floatDy[s];
                 } else {
+                    rSwipeLifted = false;
                     float dx = x - swX[s], dy = y - swY[s];
                     swX[s] = x; swY[s] = y; swT[s] = t;
                     if (dx != 0f || dy != 0f) {
@@ -1732,6 +1750,12 @@ void releaseTimed() {
                     if (haptics) pressFeel.play();
                     invalidate();
                     break;
+                }
+                if (rSwipeLifted && floatId[1] >= 0 && e.getX(i) >= getWidth() / 2f) {
+                    int oldId = floatId[1], oldAct = rSwipeUpAction;
+                    stopRightSwipe();
+                    give(oldAct, oldId, (waitX[1] + floatDx[1]) / getWidth(), (waitY[1] + floatDy[1]) / getHeight(), 0);
+                    floatId[1] = -1;
                 }
                 int fs = (smode[0] != StickFloat.FIXED || smode[1] != StickFloat.FIXED) && active()   // inactive: the touchscreen's; Hidden and Swipe: a stick takes its half
                         ? StickFloat.pick(n, kind, stick, cx, cy, r, floatId, e.getX(i), e.getY(i), smode, getWidth() / 2f) : -1;
