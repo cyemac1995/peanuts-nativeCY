@@ -445,12 +445,11 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
-            take = rSwipeLastTake;
+            rSwipeLastTake = take;
+            rSwipeHoldTicks = 1;  // 1-tick (8ms) single-frame bridge only; stops immediately when finger rests, matching 1:1 Touch-Gyro
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.90f;
+            rSwipeLastTake *= 0.35f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
