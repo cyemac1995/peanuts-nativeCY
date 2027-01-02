@@ -446,13 +446,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-            // Only bridge slow 1px creeps (< 8px); fast swipes (>= 8px) set 0 hold ticks so there is zero bounce when they finish
-            rSwipeHoldTicks = take < 8f ? 10 : 0;
-            take = rSwipeLastTake;
+            rSwipeLastTake = take;
+            // Slow creeps (< 8px): 10 ticks (80ms) anti-stall bridge; fast swipes (>= 8px): 4 ticks (~33ms = 1 full 30fps game frame) so 30fps games never miss the 1.0 pulse
+            rSwipeHoldTicks = take < 8f ? 10 : 4;
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.90f;
+            if (rSwipeLastTake < 8f) rSwipeLastTake *= 0.90f;
             take = rSwipeLastTake;
         } else {
             boolean wasLifted = rSwipeLifted;
