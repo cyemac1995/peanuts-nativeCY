@@ -426,8 +426,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
-            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
+            // Cap per-tick drain near StickFloat's saturation limit using (swipeSens + 0.70f) above 0.81 so fast flicks conserve full turn angle
+            float fastSens = swipeSens + 0.70f;
+            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, fastSens));
             take = Math.min(rem, maxStep);
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
