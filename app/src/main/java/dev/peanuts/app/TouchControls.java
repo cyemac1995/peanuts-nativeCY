@@ -426,13 +426,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Slow/steady swipes (rem <= maxStep) drain 100% immediately; fast swipes (> 1.0 cap) conserve exact angular displacement at 1.0
-            float satStep = (dtMs * StickFloat.SWIPE_SCALE * physRef) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens));
-            take = Math.min(rem, Math.max(1f, satStep));
-            float stepX = (rSwipeRemX / rem) * take;
-            float stepY = (rSwipeRemY / rem) * take;
-            rSwipeRemX -= stepX;
-            rSwipeRemY -= stepY;
+            // Drain 100% of displacement immediately on the current VSync frame so camera stops the instant your finger stops on screen
+            take = rem;
+            float stepX = rSwipeRemX;
+            float stepY = rSwipeRemY;
+            rSwipeRemX = 0f;
+            rSwipeRemY = 0f;
             float uX = stepX / take, uY = stepY / take;
             if ((rSwipeVecX == 0f && rSwipeVecY == 0f) || (uX * rSwipeVecX + uY * rSwipeVecY) < -0.35f) {
                 rSwipeVecX = uX;
@@ -445,7 +444,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
             rSwipeLastTake = take;
-            rSwipeHoldTicks = 2;   // 16ms (2-tick) anti-stall bridge for slow 1px drags; stops immediately on rest or thumb lift
+            rSwipeHoldTicks = 2;   // 16ms (2-tick) anti-stall bridge for slow 1px drags; stops immediately within 1 frame when finger stops
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
             rSwipeLastTake *= 0.65f;

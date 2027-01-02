@@ -85,8 +85,11 @@ final class StickFloat {
         float dist = (float) Math.hypot(dx, ady);
         if (dist < 0.0001f) return new float[] {0f, 0f};
         float dt = Math.max(SWIPE_MIN_MS, Math.min(ms, 34L));
-        float k = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
-        float raw = Math.min(1f, dist * k);
+        float baseK = sens * SWIPE_FRAME_MS / (dt * SWIPE_SCALE * Math.max(1f, r));
+        float baseRaw = dist * baseK;
+        // Exact 1:1 mouse distance on slow/steady swipes (<= 0.65); dynamic velocity boost on fast flicks to reach 1.0 cleanly
+        float velBoost = baseRaw > 0.65f ? (1f + 0.60f * Math.min(1f, (baseRaw - 0.65f) / 0.35f)) : 1f;
+        float raw = Math.min(1f, baseRaw * velBoost);
         float nx = dx / dist, ny = -ady / dist;
         // Pure continuous 2D Cartesian (x, y) point mapping: zero axis zero-clamps or floor plateaus so sine waves & curves never snap to X/Y
         float maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
