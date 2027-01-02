@@ -426,9 +426,9 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         float physRef = Math.max(1f, 48f * unit());
         float take;
         if (rem >= 0.0001f) {
-            // Cap per-tick drain near StickFloat's saturation limit so swipes conserve angular turn distance instead of clipping
-            float maxStep = Math.max(12f, (StickFloat.SWIPE_SCALE * physRef * 1.4f) / Math.max(0.25f, swipeSens));
-            take = Math.min(rem, maxStep);
+            // Slow/steady swipes (rem <= maxStep) drain 100% immediately; fast swipes (> 1.0 cap) conserve exact angular displacement at 1.0
+            float satStep = (dtMs * StickFloat.SWIPE_SCALE * physRef) / (StickFloat.SWIPE_FRAME_MS * Math.max(0.25f, swipeSens));
+            take = Math.min(rem, Math.max(1f, satStep));
             float stepX = (rSwipeRemX / rem) * take;
             float stepY = (rSwipeRemY / rem) * take;
             rSwipeRemX -= stepX;
@@ -444,12 +444,11 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 float dNorm = (float) Math.hypot(rSwipeVecX, rSwipeVecY);
                 if (dNorm > 0.001f) { rSwipeVecX /= dNorm; rSwipeVecY /= dNorm; }
             }
-            rSwipeLastTake = rSwipeLastTake == 0f ? take : (rSwipeLastTake * 0.45f + take * 0.55f);
-            rSwipeHoldTicks = 10;  // bridge 10 x 8ms (80ms) across slow 1px touch samples so slow 30fps pans never stall
-            take = rSwipeLastTake;
+            rSwipeLastTake = take;
+            rSwipeHoldTicks = 2;   // 16ms (2-tick) anti-stall bridge for slow 1px drags; stops immediately on rest or thumb lift
         } else if (rSwipeHoldTicks > 0 && rSwipeLastTake > 0.05f) {
             rSwipeHoldTicks--;
-            rSwipeLastTake *= 0.90f;
+            rSwipeLastTake *= 0.65f;
             take = rSwipeLastTake;
         } else {
             stopRightSwipe();
@@ -605,9 +604,15 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (kind[i] != BUTTON) continue;
             ControlsDoc.Control ct = list.get(src[i]);
             String cid = ct.id == null ? "" : ct.id.toLowerCase(java.util.Locale.ROOT);
-            if (!gyroButtons.contains(cid)) continue;
+            boolean match = gyroButtons.contains(cid);
+            if (!match && ct.presses != null) {
+                for (String pr : ct.presses) {
+                    if (pr != null && gyroButtons.contains(pr.toLowerCase(java.util.Locale.ROOT))) { match = true; break; }
+                }
+            }
+            if (!match) continue;
             float d = (float) Math.hypot(x - cx[i], y - cy[i]);
-            if (d <= r[i] * 1.15f && d < bestD) { best = i; bestD = d; }
+            if (d <= r[i] * 1.25f && d < bestD) { best = i; bestD = d; }
         }
         return best;
     }
